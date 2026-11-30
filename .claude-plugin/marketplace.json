@@ -1,0 +1,13 @@
+{
+  "name": "arcadia-agent-logs",
+  "owner": {
+    "name": "Arcadia Impact"
+  },
+  "plugins": [
+    {
+      "name": "agent-logs-analysis",
+      "source": "./",
+      "description": "Analyses your Claude Code and Codex logs on your own machine and prepares labels and numbers you can choose to share with the Arcadia research team."
+    }
+  ]
+}

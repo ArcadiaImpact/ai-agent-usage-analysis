@@ -1,0 +1,49 @@
+{
+  "study_id": "claude-code-handoff-pilot",
+  "window": {
+    "days": 30,
+    "until": null
+  },
+  "judge": {
+    "model": "claude-sonnet-5-5",
+    "openai_model": "gpt-6.2-sol",
+    "effort": "medium",
+    "episodes_per_call": 40,
+    "parallel_calls": 4,
+    "attempts_per_call": 3,
+    "max_attempts_total": 6,
+    "timeout_seconds": 900,
+    "human_time_models": ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"]
+  },
+  "timing": {
+    "idle_gap_minutes": 60,
+    "hours_per_workday": 8
+  },
+  "validation": {
+    "n_tasks": 10,
+    "min_prompts_per_task": 2,
+    "seed": 0
+  },
+  "prices_usd_per_mtok": [
+    ["gpt-6.1-sol", 2.0, 10.0, 0.05, [272000, 4.0, 15.0]],
+    ["gpt-6-astra", 10.0, 50.0, 0.1, [272000, 20.0, 75.0]],
+    ["gpt-6-luna", 0.1, 0.5, 0.1, [272000, 0.2, 0.75]],
+    ["gpt-6.2-sol", 2.0, 10.0, 0.05, [272000, 4.0, 15.0]],
+    ["gpt-6.1-terra", 1.0, 5.0, 0.05, [272000, 2.0, 7.5]],
+    ["gpt-5.5", 5.0, 30.0, 0.1, [272000, 10.0, 45.0]],
+    ["fable-5-2", 8, 40, 0.025],
+    ["mythos-5-2", 8, 40, 0.025],
+    ["fable-5-1", 10, 50, 0.025],
+    ["mythos-5-1", 10, 50, 0.025],
+    ["fable", 10, 50],
+    ["mythos", 10, 50],
+    ["opus-5-5", 4, 20, 0.05],
+    ["opus", 5, 25],
+    ["sonnet-5-5", 2, 10, 0.05],
+    ["sonnet-5", 2, 10],
+    ["sonnet", 3, 15],
+    ["haiku-5-5", 0.1, 0.5, 0.1, [100000, 0.5, 2.5]],
+    ["haiku-4", 1, 5],
+    ["haiku", 0.8, 4]
+  ]
+}

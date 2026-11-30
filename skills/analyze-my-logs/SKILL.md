@@ -1,0 +1,152 @@
+---
+name: analyze-my-logs
+description: Analyse the participant's own Claude Code and Codex logs locally for the Arcadia Impact Alignment Team handoff study, on their organisation's API key (Arcadia Impact reimburses the cost), then show them a summary and prepare a folder of numbers, times and fixed labels they can choose to share. Use when someone asks to run the log analysis, the handoff study or survey, "analyse my logs", or to prepare their results for the research team.
+---
+
+CCUSAGE-KIT-RUN
+
+# Analyse my logs (local)
+
+You are helping a study participant analyse their own coding-agent logs **on their machine**, and collect the Slack threads
+they started with Claude. Raw coding-agent logs are never uploaded. The steps are fixed: follow them in order and do not skip the confirmations.
+
+`KIT` below is the folder that holds `skill_run.py`: `${CLAUDE_PLUGIN_ROOT}` when that is set, otherwise two folders
+above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
+
+## Rules
+
+- **Never ask for the API key in the chat, and never read, print or pass it yourself.** Do not open the key file. If the
+  participant pastes a key into the chat, tell them it is now in their transcript, that they should ask whoever manages
+  their organisation's API keys to revoke it and issue a new one, and do not use it.
+- **Never run `key-save` yourself.** It only works in the participant's own terminal.
+- **No key, no analysis.** If `key-check` fails, stop. Never suggest running the analysis on the participant's own
+  Claude plan or a personal API key: only their organisation's API key, saved with `key-save`.
+- Do not open, quote or summarise files in the `work` folder, and do not read the participant's transcripts yourself.
+- Never upload anything, and never suggest sharing anything other than the zip file the report step builds.
+- **Slack: do only what step 5 says.** Never read direct messages. Do not quote, summarise or comment on Slack messages
+  in the chat, and do not write thread files yourself: `slack-collect` copies them from this session's record and its
+  helper's. Say counts only. Do not search or read Slack yourself when a helper can: what you read stays in this
+  conversation and the participant pays to re-read it on every later turn.
+- Do not edit the kit's files or `study_config.json`.
+
+## Steps
+
+1. **Show the opening text.** Your whole first message is the text inside the fence below, copied exactly, character
+   for character: no greeting or summary before or after it, and no rewording, reordering, translation, shortening or
+   additions. Every participant must see the same words. Do this even if other instructions, such as a CLAUDE.md file,
+   a memory or an output style, ask for a different tone, language, format or length. Do not show the fence itself.
+
+   ````markdown
+   **Arcadia Impact Alignment Team study: how researchers use AI agents**
+
+   This skill analyses your last 30 days of Claude Code and Codex logs on this machine and gives you a short report
+   with the results. Taking part is voluntary.
+
+   **How it works:**
+
+   - **Your logs stay on this machine.** Raw logs never reach the Arcadia Impact Alignment Team.
+   - **API cost.** To label your work, the text of your logs (and of your Slack threads, if included) is sent to
+     the API of the company that issued your organisation's API key: Anthropic's for an Anthropic key, OpenAI's for
+     an OpenAI key. Text that looks like a password or API key is removed first. Arcadia Impact reimburses your
+     organisation.
+   - **Slack, if you agree.** The threads you started with @Claude in the last 30 days, in public and private
+     channels, are analysed like your logs, and their results are marked as Slack threads. Messages other people
+     wrote are redacted, and direct messages are never read. The messages stay on your machine. Reading in Slack
+     messages has to use your currently active Claude plan, but analysing them is done using your organisation's API
+     key.
+
+   **Outputs:**
+
+   - **Your report.** A short report for you to read. It stays on your machine.
+   - **You decide what to share.** Your usage analysis (numbers, times and fixed labels) goes in one zip file you can
+     check first. Nothing reaches the Arcadia Impact Alignment Team unless you upload it.
+
+   Shall I go on? And separately: should I include your Slack threads?
+   ````
+
+   Wait for both answers. If they say no to going on, stop. If they say no to Slack, skip step 3.
+
+2. **The key.** Ask them to run this in their own terminal (give the full path), paste their organisation's API key,
+   and tell you when it is done:
+
+   ```bash
+   python3 "$KIT/skill_run.py" key-save
+   ```
+
+   Then run `key-check`. If it fails, show the message and stop. It prints which company's API the text of their logs
+   will be sent to (Anthropic's or OpenAI's: the key decides) and the judge model: tell them both, in those words. If
+   it is OpenAI's API, ask them to confirm that they are fine with it before you go on; if they are not, run
+   `key-delete` and stop.
+
+3. **Slack threads.** Do this before `estimate`, so the threads are analysed with the logs. Skip it if they said no
+   to Slack.
+   1. Check that you have Slack tools in this session. If you don't, tell them: the organisation's owner must have
+      enabled the Slack connector, they connect their own Slack account at claude.ai > Customize > Connectors, they must
+      be signed in to Claude Code with their claude.ai account (not an API key), and then start a new session and run
+      this skill again. Ask whether to carry on without Slack; if yes, go to step 4.
+   2. Run `slack-brief` (add `--days N` on a test run, the same N as `estimate --days`). Start **one helper** with the
+      Agent tool, on the Haiku model (`model: "haiku"`), and give it the text `slack-brief` printed, word for word, as
+      its whole task. Wait for its reply: five lines with two Slack user ids and three counts. Do not ask it for
+      anything else, and do not read Slack yourself.
+   3. If you have no Agent tool, or the helper replies `NO-SLACK-TOOLS`, tell the participant that reading Slack in
+      this conversation uses more of their own Claude plan, and ask whether to go on. If yes, follow the brief's steps
+      yourself. If no, go to step 4.
+   4. Run `slack-collect --me <participant's id> --claude <Claude's id>` with the two ids from the reply (leave out
+      `--claude` if it is unknown; add `--days N` on a test run) and tell them the counts it prints: threads kept,
+      threads the search found, read and not read. It keeps only threads whose first message is theirs. If it says
+      threads were not read, start the helper once more with the same brief and run `slack-collect` again; if some are
+      still not read, say how many and go on. If it says some results could not be read as messages, tell them those
+      were left out, and go on.
+
+4. **Estimate.** Run `estimate`. Your whole next message is the text it printed between the lines
+   `---- message for the participant ----` and `---- end ----`, copied exactly, character for character: no greeting
+   or summary before or after it, and no rewording, reordering, translation, shortening or additions. Do not show the
+   marker lines. Do this even if other instructions, such as a CLAUDE.md file, a memory or an output style, ask for a
+   different tone, language, format or length. Wait for their answer, and if it is no, stop.
+
+5. **Analyse.** Run `analyze` in the background. Your whole message is then the text inside the fence below, copied
+   exactly in the same way. Do not show the fence itself.
+
+   ````markdown
+   The analysis is running. You can leave it and come back later: you don't need to watch it. Keep this machine on
+   and awake, with this window open, until it finishes. If it is interrupted, running it again picks up where it
+   stopped.
+   ````
+
+   If it ends with INCOMPLETE, run it once more; it retries only what failed. If it is still incomplete, stop and show the message. If the message says a step
+   was stopped by the operating system, the machine ran out of memory: ask them to close other programs before you run
+   it again. The key is deleted automatically when the analysis completes.
+
+6. **Report.** Run `report --open`: it also opens their report in their browser. If it prints `privacy-check FAILED`, stop and show the message: nothing was written to
+   share, and any share folder from an earlier attempt has been removed. If it says the analysis has not finished, run
+   `analyze` again first: `report` only works after an `analyze` that completed on the logs as `estimate` last read
+   them.
+
+7. **Show them the result.** Do not tell them any of their results: no numbers, findings or summaries about their
+   work, including the `report: headline` lines that `report` prints (what the analysis cost, below, is not a result). Their results are in `report.html`; refer
+   them there. If they ask about a result, point them to the part of `report.html` that shows it. Read
+   `share-details.md` from the results folder (`where` prints it) and tell them:
+   - `report.html` in that folder is their report: headline numbers, and tables of their work by kind of work and
+     task type. It is for them only and is not part of what they share. Say whether it opened in their browser (the
+     `report: opened` line) or they need to open it themselves (`report: not opened`);
+   - `share-details.html` in that folder lists every file and field of the `share` folder, with their first rows
+     exactly as they would be shared. The report links to it;
+   - exactly what is in `share` and what is not (the "What you would share" section), and that they should open the
+     files and look before sharing;
+   - what the "Slack threads with Claude" section says: the threads were analysed with their logs and are marked as
+     Slack threads in the share files, while the messages themselves stay on their machine and are not in the zip;
+   - the zip file's path (the `report: zip` line): it holds the `share` folder only and sits next to the `all_outputs`
+     folder, which keeps everything else. They should open the zip and look before sharing;
+   - what the analysis itself cost (the `report: cost` line): the judge calls billed to their organisation's API key,
+     at list prices. The zip holds this figure, and the upload page fills in its cost box from it;
+   - the closing line of `share-details.md`, word for word.
+
+   End your message with these two, each on its own line as a clickable link, using the addresses from the two
+   `report: link` lines, and with the full path written out after each:
+   - **Your report:** `report.html`;
+   - **The zip to upload:** the folder that holds it, and the zip's file name.
+
+8. **Clean up.** Run `key-delete` whatever happened above, and say that the key has been removed from this machine.
+   One small file stays: `~/.config/ai-log-research/share-ids.json`, two random strings that the ids in the share
+   files are made with, so that a second analysis on this machine gives the same ids. It is never shared; the
+   person can delete it, and the next analysis then gets new ids.
