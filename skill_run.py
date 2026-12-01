@@ -53,6 +53,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import sys
@@ -180,7 +181,7 @@ def key_save(args):
     if not sys.stdin.isatty():
         raise SystemExit("key-save must be run by you in your own terminal, so the key is typed hidden and never "
                          "appears in a chat or a transcript.")
-    key = getpass.getpass("Paste your organisation's API key (input is hidden), then press Enter: ").strip()
+    key = getpass.getpass(f"Paste {KEY_NAME} (input is hidden), then press Enter: ").strip()
     company = COMPANY[key_company(key)]
     os.makedirs(os.path.dirname(KEY_FILE), exist_ok=True)
     fd = os.open(KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -210,7 +211,7 @@ def key_check(args):
                          "mistyped, revoked or out of budget, or there is no network."
                          f"\n  Detail: {str(ex)[-300:]}")
     print(f"key-check: ok. The text of your logs will be sent to {COMPANY[pl.judge_provider()]}'s API (judge model {pl.judge_model()}).")
-    print(f"key-check: ok. Judge calls will be billed to your organisation's API key, not to your plan (test call ${cost:.4f}).")
+    print(f"key-check: ok. Judge calls will be billed to {KEY_NAME}, not to your plan (test call ${cost:.4f}).")
 
 
 # ---------------------------------------------------------------- estimate and analyze
@@ -309,6 +310,24 @@ def estimate(args):
 
 
 MSG_START, MSG_END = "---- message for the participant ----", "---- end ----"   # the skill shows what is between, word for word
+KEY_NAME = "the API key your organisation gave you for this study"   # its name wherever a participant reads it (2026-12-01)
+
+
+def key_message(kit=None):
+    """How to save the key: a fixed message with this installed copy's own path, so no page has to show a path that
+    changes with every version (2026-12-01)."""
+    cmd = f"python3 {shlex.quote(os.path.join(kit or HERE, 'skill_run.py'))} key-save"
+    return (f"Next, save {KEY_NAME}. Open a terminal on this machine and run:\n\n```\n{cmd}\n```\n\n"
+            "Paste the key when it asks. It won't show as you type. Then come back here and tell me it's done. "
+            "Please don't paste the key into this chat.\n\n"
+            "If you are connected to this machine over SSH, run the command over SSH on this machine too, not in a "
+            "terminal on your own computer.")
+
+
+def key_command(args):
+    print(MSG_START)
+    print(key_message())
+    print(MSG_END)
 
 
 def span(lo, hi):
@@ -342,11 +361,12 @@ def estimate_message(est, last_day, slack_none=False, low_memory=False, tag=Fals
             else "less than $1")
     lines.append(f"Judging should cost {cost}. "
                  + ("It is billed to the organisation that owns this Slack workspace." if tag else
-                    "It is billed to your organisation's API key, and Arcadia Impact reimburses your organisation."))
+                    f"It is billed to {KEY_NAME}, and Arcadia Impact reimburses your organisation."))
     lines.append(f"It should take {span(est['minutes_low'], est['minutes_high'])}. It runs on its own: you don't need to "
                  "watch it, and you can do other things. Keep this machine on and awake until it finishes: plug in a laptop, "
-                 "don't close its lid or let it sleep, and keep this Claude Code window open. If it is interrupted, running "
-                 "it again picks up where it stopped.")
+                 "don't close its lid or let it sleep, and keep this Claude Code window open. If you are connected to this "
+                 "machine over SSH, keep that connection open too. If it is interrupted, running it again picks up where "
+                 "it stopped.")
     if low_memory:
         lines.append("Little memory is free on this machine. If you can, close other programs before the analysis starts.")
     lines.append("Shall I start?")
@@ -1186,7 +1206,7 @@ def where(args):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name, fn in (("key-save", key_save), ("key-check", key_check), ("key-delete", key_delete), ("estimate", estimate),
+    for name, fn in (("key-command", key_command), ("key-save", key_save), ("key-check", key_check), ("key-delete", key_delete), ("estimate", estimate),
                      ("analyze", analyze), ("analyze-step", analyze_step), ("slack-brief", slack_brief), ("slack-collect", slack_collect), ("report", report),
                      ("where", where)):
         p = sub.add_parser(name)

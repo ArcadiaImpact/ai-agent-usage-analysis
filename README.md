@@ -10,12 +10,13 @@ share with us. Taking part is voluntary, and nothing reaches us unless you uploa
 
 - **Claude Code**, recently updated (`claude update`).
 - **Python 3.9 or newer** (`python3 --version`).
-- **Your organisation's Anthropic API key.** The analysis is billed to that key, and Arcadia Impact reimburses your
-  organisation. Ask whoever manages your organisation's API keys for one. Do not use a personal key, and do not
-  paste the key into a Claude conversation: the skill gives you a command to save it in your own terminal.
+- **The API key your organisation gave you for this study.** The analysis is billed to that key, and Arcadia Impact
+  reimburses your organisation. Do not use a personal key, and do not paste the key into a Claude conversation: the
+  skill gives you a command to save it in your own terminal.
 - **The machine where you use Claude Code most.** The skill reads only the logs on the machine it runs on. This
   might be a remote machine, such as a cluster or cloud box you work on over SSH, rather than your laptop: if so,
-  install the plugin and run the skill there.
+  install the plugin and run the skill there, ideally inside `tmux` or `screen` so the analysis keeps running if
+  your connection drops.
 - **Optional, for your Slack threads with Claude:** your organisation has enabled the Slack connector, you have
   connected your own Slack account at claude.ai > Customize > Connectors, and you are signed in to Claude Code with
   your claude.ai account (not an API key).
@@ -44,8 +45,8 @@ on how much you use coding agents. You don't need to watch it, but the machine m
 Claude Code window open, until it finishes. If it is interrupted, running it again picks up where it stopped.
 
 **Cost:** the skill tells you the expected cost before it starts. It scales with how much text your sessions hold.
-The judge model is Claude Sonnet 5.5, billed to your organisation's key at API list prices, and Arcadia Impact
-reimburses it.
+The judge model is Claude Sonnet 5.5, billed to the API key your organisation gave you for this study at API list
+prices, and Arcadia Impact reimburses it.
 
 ## What you get
 

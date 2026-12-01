@@ -1,6 +1,6 @@
 ---
 name: analyze-my-logs
-description: Analyse the participant's own Claude Code and Codex logs locally for the Arcadia Impact Alignment Team handoff study, on their organisation's API key (Arcadia Impact reimburses the cost), then show them a summary and prepare a folder of numbers, times and fixed labels they can choose to share. Use when someone asks to run the log analysis, the handoff study or survey, "analyse my logs", or to prepare their results for the research team.
+description: Analyse the participant's own Claude Code and Codex logs locally for the Arcadia Impact Alignment Team handoff study, on the API key their organisation gave them for this study (Arcadia Impact reimburses the cost), then show them a summary and prepare a folder of numbers, times and fixed labels they can choose to share. Use when someone asks to run the log analysis, the handoff study or survey, "analyse my logs", or to prepare their results for the research team.
 ---
 
 CCUSAGE-KIT-RUN
@@ -20,7 +20,7 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
   their organisation's API keys to revoke it and issue a new one, and do not use it.
 - **Never run `key-save` yourself.** It only works in the participant's own terminal.
 - **No key, no analysis.** If `key-check` fails, stop. Never suggest running the analysis on the participant's own
-  Claude plan or a personal API key: only their organisation's API key, saved with `key-save`.
+  Claude plan or a personal API key: only the API key their organisation gave them for this study, saved with `key-save`.
 - Do not open, quote or summarise files in the `work` folder, and do not read the participant's transcripts yourself.
 - Never upload anything, and never suggest sharing anything other than the zip file the report step builds.
 - **Slack: do only what step 5 says.** Never read direct messages. Do not quote, summarise or comment on Slack messages
@@ -46,14 +46,14 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
 
    - **Your logs stay on this machine.** Raw logs never reach the Arcadia Impact Alignment Team.
    - **API cost.** To label your work, the text of your logs (and of your Slack threads, if included) is sent to
-     the API of the company that issued your organisation's API key: Anthropic's for an Anthropic key, OpenAI's for
-     an OpenAI key. Text that looks like a password or API key is removed first. Arcadia Impact reimburses your
+     the API of the company that issued the API key your organisation gave you for this study: Anthropic's for an
+     Anthropic key, OpenAI's for an OpenAI key. Text that looks like a password or API key is removed first. Arcadia Impact reimburses your
      organisation.
    - **Slack, if you agree.** The threads you started with @Claude in the last 30 days, in public and private
      channels, are analysed like your logs, and their results are marked as Slack threads. Messages other people
      wrote are redacted, and direct messages are never read. The messages stay on your machine. Reading in Slack
-     messages has to use your currently active Claude plan, but analysing them is done using your organisation's API
-     key.
+     messages has to use your currently active Claude plan, but analysing them is done using the API key your
+     organisation gave you for this study.
 
    **Outputs:**
 
@@ -66,14 +66,9 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
 
    Wait for both answers. If they say no to going on, stop. If they say no to Slack, skip step 3.
 
-2. **The key.** Ask them to run this in their own terminal (give the full path), paste their organisation's API key,
-   and tell you when it is done:
-
-   ```bash
-   python3 "$KIT/skill_run.py" key-save
-   ```
-
-   Then run `key-check`. If it fails, show the message and stop. It prints which company's API the text of their logs
+2. **The key.** Run `key-command`. Your whole next message is the text it printed between the lines
+   `---- message for the participant ----` and `---- end ----`, copied exactly in the same way as the opening text. Do
+   not show the marker lines. Wait for them to say it is done. Then run `key-check`. If it fails, show the message and stop. It prints which company's API the text of their logs
    will be sent to (Anthropic's or OpenAI's: the key decides) and the judge model: tell them both, in those words. If
    it is OpenAI's API, ask them to confirm that they are fine with it before you go on; if they are not, run
    `key-delete` and stop.
@@ -109,8 +104,8 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
 
    ````markdown
    The analysis is running. You can leave it and come back later: you don't need to watch it. Keep this machine on
-   and awake, with this window open, until it finishes. If it is interrupted, running it again picks up where it
-   stopped.
+   and awake, with this window open, until it finishes. If you are connected to this machine over SSH, keep that
+   connection open too. If it is interrupted, running it again picks up where it stopped.
    ````
 
    If it ends with INCOMPLETE, run it once more; it retries only what failed. If it is still incomplete, stop and show the message. If the message says a step
@@ -137,7 +132,7 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
      Slack threads in the share files, while the messages themselves stay on their machine and are not in the zip;
    - the zip file's path (the `report: zip` line): it holds the `share` folder only and sits next to the `all_outputs`
      folder, which keeps everything else. They should open the zip and look before sharing;
-   - what the analysis itself cost (the `report: cost` line): the judge calls billed to their organisation's API key,
+   - what the analysis itself cost (the `report: cost` line): the judge calls billed to the API key their organisation gave them for this study,
      at list prices. The zip holds this figure, and the upload page fills in its cost box from it;
    - the closing line of `share-details.md`, word for word.
 
