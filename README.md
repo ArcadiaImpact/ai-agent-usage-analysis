@@ -33,9 +33,9 @@ share with us. Taking part is voluntary, and nothing reaches us unless you uploa
    If `/plugin` is not available (for example in the VS Code panel), run the same commands in a terminal as
    `claude plugin marketplace add …` and `claude plugin install …`. You need access to this GitHub repository.
 2. **Start a new Claude Code session** and say **"analyse my logs"**.
-3. **Follow the skill.** It shows a short description of the study and asks whether to go on, and separately whether
-   to include your Slack threads. It then asks you to save your API key, tells you how many sessions it found and the
-   expected cost and time, and waits for your go-ahead before anything is billed.
+3. **Follow the skill.** Setting up takes around 5 minutes. The skill describes the study and asks whether to include
+   your Slack threads with Claude. It then gives you a command to save your API key, and shows how long the analysis
+   will take and what it will cost. Your final yes starts it.
 4. **Read your report.** When the analysis finishes, `report.html` opens in your browser. It is for you only.
 5. **Decide whether to share.** The skill shows you where the zip file is and what is in it. Open it and look before
    sharing. You'll receive an upload link by email; upload only the zip.

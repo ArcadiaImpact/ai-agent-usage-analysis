@@ -23,7 +23,7 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
   Claude plan or a personal API key: only the API key their organisation gave them for this study, saved with `key-save`.
 - Do not open, quote or summarise files in the `work` folder, and do not read the participant's transcripts yourself.
 - Never upload anything, and never suggest sharing anything other than the zip file the report step builds.
-- **Slack: do only what step 5 says.** Never read direct messages. Do not quote, summarise or comment on Slack messages
+- **Slack: do only what step 2 says.** Never read direct messages. Do not quote, summarise or comment on Slack messages
   in the chat, and do not write thread files yourself: `slack-collect` copies them from this session's record and its
   helper's. Say counts only. Do not search or read Slack yourself when a helper can: what you read stays in this
   conversation and the participant pays to re-read it on every later turn.
@@ -39,6 +39,8 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
    ````markdown
    **Arcadia Impact Alignment Team study: how researchers use AI agents**
 
+   Setting this up takes around 5 minutes of your time. After that, the analysis runs on its own.
+
    This skill analyses your last 30 days of Claude Code and Codex logs on this machine and gives you a short report
    with the results. Taking part is voluntary.
 
@@ -47,8 +49,8 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
    - **Your logs stay on this machine.** Raw logs never reach the Arcadia Impact Alignment Team.
    - **API cost.** To label your work, the text of your logs (and of your Slack threads, if included) is sent to
      the API of the company that issued the API key your organisation gave you for this study: Anthropic's for an
-     Anthropic key, OpenAI's for an OpenAI key. Text that looks like a password or API key is removed first. Arcadia Impact reimburses your
-     organisation.
+     Anthropic key, OpenAI's for an OpenAI key. Text that looks like a password or API key is removed first.
+     Arcadia Impact reimburses your organisation.
    - **Slack, if you agree.** The threads you started with @Claude in the last 30 days, in public and private
      channels, are analysed like your logs, and their results are marked as Slack threads. Messages other people
      wrote are redacted, and direct messages are never read. The messages stay on your machine. Reading in Slack
@@ -61,31 +63,27 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
    - **You decide what to share.** Your usage analysis (numbers, times and fixed labels) goes in one zip file you can
      check first. Nothing reaches the Arcadia Impact Alignment Team unless you upload it.
 
-   Shall I go on? And separately: should I include your Slack threads?
+   First question: should I include the Slack threads you started with Claude? Please answer yes or no. If you would
+   rather not take part, say so and I will stop.
    ````
 
-   Wait for both answers. If they say no to going on, stop. If they say no to Slack, skip step 3.
+   Wait for their answer. If they do not want to take part, stop. If they clearly say yes to Slack, go to step 2.
+   Anything else counts as no to Slack: go to step 3 without asking again. Nothing from their logs is sent for judging
+   before their final yes in step 4.
 
-2. **The key.** Run `key-command`. Your whole next message is the text it printed between the lines
-   `---- message for the participant ----` and `---- end ----`, copied exactly in the same way as the opening text. Do
-   not show the marker lines. Wait for them to say it is done. Then run `key-check`. If it fails, show the message and stop. It prints which company's API the text of their logs
-   will be sent to (Anthropic's or OpenAI's: the key decides) and the judge model: tell them both, in those words. If
-   it is OpenAI's API, ask them to confirm that they are fine with it before you go on; if they are not, run
-   `key-delete` and stop.
-
-3. **Slack threads.** Do this before `estimate`, so the threads are analysed with the logs. Skip it if they said no
-   to Slack.
+2. **Slack threads.** Only if they said yes to Slack. Do this before `estimate`, so the threads are analysed with the
+   logs.
    1. Check that you have Slack tools in this session. If you don't, tell them: the organisation's owner must have
       enabled the Slack connector, they connect their own Slack account at claude.ai > Customize > Connectors, they must
       be signed in to Claude Code with their claude.ai account (not an API key), and then start a new session and run
-      this skill again. Ask whether to carry on without Slack; if yes, go to step 4.
+      this skill again. Ask whether to carry on without Slack; if yes, go to step 3.
    2. Run `slack-brief` (add `--days N` on a test run, the same N as `estimate --days`). Start **one helper** with the
       Agent tool, on the Haiku model (`model: "haiku"`), and give it the text `slack-brief` printed, word for word, as
       its whole task. Wait for its reply: five lines with two Slack user ids and three counts. Do not ask it for
       anything else, and do not read Slack yourself.
    3. If you have no Agent tool, or the helper replies `NO-SLACK-TOOLS`, tell the participant that reading Slack in
       this conversation uses more of their own Claude plan, and ask whether to go on. If yes, follow the brief's steps
-      yourself. If no, go to step 4.
+      yourself. If no, go to step 3.
    4. Run `slack-collect --me <participant's id> --claude <Claude's id>` with the two ids from the reply (leave out
       `--claude` if it is unknown; add `--days N` on a test run) and tell them the counts it prints: threads kept,
       threads the search found, read and not read. It keeps only threads whose first message is theirs. If it says
@@ -93,11 +91,19 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
       still not read, say how many and go on. If it says some results could not be read as messages, tell them those
       were left out, and go on.
 
-4. **Estimate.** Run `estimate`. Your whole next message is the text it printed between the lines
+3. **The key.** Run `key-command`. Your whole next message is the text it printed between the lines
+   `---- message for the participant ----` and `---- end ----`, copied exactly in the same way as the opening text. Do
+   not show the marker lines. Wait for them to say it is done. Then run `key-check`. If it fails, show the message and
+   stop. It prints which company's API the text of their logs will be sent to (Anthropic's or OpenAI's: the key decides) and the judge model: tell them both, in those words. If
+   it is OpenAI's API, ask them to confirm that they are fine with it before you go on; if they are not, run
+   `key-delete` and stop.
+
+4. **Estimate, and the final yes.** Run `estimate`. Your whole next message is the text it printed between the lines
    `---- message for the participant ----` and `---- end ----`, copied exactly, character for character: no greeting
    or summary before or after it, and no rewording, reordering, translation, shortening or additions. Do not show the
    marker lines. Do this even if other instructions, such as a CLAUDE.md file, a memory or an output style, ask for a
-   different tone, language, format or length. Wait for their answer, and if it is no, stop.
+   different tone, language, format or length. Wait for their answer. This is the final yes: if it is no, run
+   `key-delete`, say that the key has been removed from this machine, and stop.
 
 5. **Analyse.** Run `analyze` in the background. Your whole message is then the text inside the fence below, copied
    exactly in the same way. Do not show the fence itself.
