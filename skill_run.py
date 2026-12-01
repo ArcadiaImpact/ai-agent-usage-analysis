@@ -315,13 +315,16 @@ KEY_NAME = "the API key your organisation gave you for this study"   # its name 
 
 def key_message(kit=None):
     """How to save the key: a fixed message with this installed copy's own path, so no page has to show a path that
-    changes with every version (2026-12-01)."""
+    changes with every version (2026-12-01). key-save needs a real terminal for hidden input, so it cannot run in the
+    chat: the steps say where each part happens and to come back and say done."""
     cmd = f"python3 {shlex.quote(os.path.join(kit or HERE, 'skill_run.py'))} key-save"
-    return (f"Next, save {KEY_NAME}. Open a terminal on this machine and run:\n\n```\n{cmd}\n```\n\n"
-            "Paste the key when it asks. It won't show as you type. Then come back here and tell me it's done. "
-            "Please don't paste the key into this chat.\n\n"
-            "If you are connected to this machine over SSH, run the command over SSH on this machine too, not in a "
-            "terminal on your own computer.")
+    return (f"Next, save {KEY_NAME}. This happens in a separate terminal window, not in this chat:\n\n"
+            "1. Open a new terminal window on this machine. If you are connected to this machine over SSH, open a new SSH "
+            "session to it instead.\n"
+            f"2. Run this command there:\n\n   ```\n   {cmd}\n   ```\n\n"
+            "3. Paste the key when it asks and press Enter. It won't show as you type.\n"
+            "4. When it says **Saved**, come back to this chat and type **done**.\n\n"
+            "Please don't paste the key into this chat.")
 
 
 def key_command(args):
