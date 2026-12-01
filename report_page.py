@@ -893,12 +893,9 @@ COPY = dict(
           ("Completed", "An LLM judge reads the task’s own logs and marks it complete if its goal was reached: what was asked for ran, passed or was produced, a question was answered correctly, or you accepted the result or moved on to use it. A task whose work was finished in a later task also counts."),
           ("Intervention", "A follow-up message from you that an LLM judge classifies as correcting the work, redirecting it, adding a requirement, or verifying the work. Progress checks, go-aheads and thanks are not counted, and neither are messages from a script, a schedule or another agent."),
           ("Time horizon", "The task length at which agents complete a task without intervention 50% of the time. Task length is human-equivalent time, estimated by an LLM judge.")],
-    ctx_tiles=[("tasks logged this month", "{no_type_note}"),
+    ctx_tiles=[("tasks logged this month", "Only tasks that fall under a task type in the taxonomy: other work is left out of this page"),
                ("time you spent this month with coding agents", "Estimated from the timing of your messages"),
                ("active time of all your agents working", "All main agents and their sub-agents")],
-    no_type=("{no_type} of them do not fall under any of the task types in the taxonomy.",   # several, one, none
-             "1 of them does not fall under any of the task types in the taxonomy.",
-             "All of them fall under a task type in the taxonomy."),
     tile_workdays=("agent workdays per researcher workday", "{runtime_hours} of agent runtime ÷ {workday_h} hours, per calendar day over {window_days} days, following OpenAI's definition"),
     tile_zero=("of tasks were completed with no interventions", "{zero_n} of your {judged} tasks reviewed"),
     tile_horizon=("task length at a 50% chance of completion without interventions", "This is how long an LLM judge estimated the task would take a person without AI"),
@@ -1168,8 +1165,6 @@ def page(f, files=None, not_shared=(), closing="", where="the share folder", ban
         v.update(why_n=f"{wy['n']:,}", mis_n=f"{g['mistake']:,}", changed_n=f"{g['changed_mind']:,}", other_n=f"{g['other']:,}")
     import share_bundle   # the fixed lists the share folder's names are checked against
     v.update(n_bash=len(share_bundle.BASH_HEADS), n_ext=len(share_bundle.FILE_EXT))
-    no_type = sum(b["n"] for b in f["buckets"] if b["name"] == "None")   # tasks the taxonomy has no task type for
-    v["no_type_note"] = C["no_type"][2 if not no_type else 1 if no_type == 1 else 0].format(no_type=f"{no_type:,}")
     # data-e names the COPY entry a piece of text came from, so an edit made on a published copy can be carried back
     p = lambda key, cls="note": f'<p class="{cls}" data-e="{key}">{say(C[key], v)}</p>' if C.get(key) else ""   # noqa: E731
     h2 = lambda key: f'<h2 data-e="{key}">{say(C[key])}</h2>'   # noqa: E731

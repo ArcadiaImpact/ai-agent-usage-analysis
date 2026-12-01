@@ -538,8 +538,12 @@ def stage1_value(x, allowed):
 
 def joined(pl):
     """Every task row with the judges' answers attached (still holds private text: used for the summary; the share
-    files take only the allow-listed columns from it)."""
+    files take only the allow-listed columns from it). Tasks left out after the task judge (pipeline.left_out: no task
+    code, or launched from such a task) are not among them (2026-12-01)."""
     rows = pl.jl(pl.TASKS)
+    gone = pl.left_out(rows)
+    rows = [r for r in rows if r["task_id"] not in gone]
+    kept = {r["task_id"] for r in rows}
     comp, last, useful, out_of = pl.completion_answers(), pl.lasting_verdicts(), pl.useful(), pl.output_of_task()
     own, oa, oa_own, oi = pl.completion_answers(later=False), pl.openai_outcome(), pl.openai_outcome(later=False), pl.openai_interventions()
     unsure = {v["task_id"]: v.get("unsure") for x in pl.jl(pl.LASTING1) for v in x["verdicts"]}
@@ -551,7 +555,7 @@ def joined(pl):
         q[x["task_id"]][x["question"]] = x["value"]
         if x["question"] == "interventions":
             iv[x["task_id"]] = x
-    ids = lambda xs: "|".join(i for i in xs or [] if re.fullmatch(ID, str(i)))   # noqa: E731  task ids only, whatever the judge wrote
+    ids = lambda xs: "|".join(i for i in xs or [] if re.fullmatch(ID, str(i)) and i in kept)   # noqa: E731  ids of tasks in the rows only, whatever the judge wrote
     kinds = lambda xs: artefact_kinds(xs, pl.ARTEFACTS)   # noqa: E731  allowed artefact kinds only, whatever the judge wrote
     subcats = dict(re.findall(r"^### (\d\.\d+) ([^:\n]+)", pl.taxonomy_text(), re.M))   # the taxonomy's middle level: code -> short name
     for r in rows:
@@ -1060,8 +1064,9 @@ def share_files(n_tasks, count=lambda name: None):
 def intervention_reasons(pl):
     """The intervention reasons judge's answers, for the report: one record per message it classified (its task, the
     message's label, the gate, the main leaf), and the judge's list of leaves by branch. Codes only, no text."""
+    gone = pl.left_out()
     latest = {x["task_id"]: x["value"] for x in pl.jl(pl.QUESTIONS)
-              if x.get("question") == "intervention_reasons" and isinstance(x.get("value"), list)}   # the latest answer
+              if x.get("question") == "intervention_reasons" and isinstance(x.get("value"), list) and x["task_id"] not in gone}   # the latest answer
     return dict(tree=pl.reason_tree(pl.question_prompt("intervention_reasons")),
                 messages=[dict(task_id=t, k=str(y.get("k")), label=y.get("label"), gate=y.get("gate"), primary=y.get("primary"),
                                secondary=list(y.get("secondary") or [])) for t, value in latest.items() for y in value if isinstance(y, dict)])
@@ -1071,17 +1076,21 @@ def report_facts(pl, rows, tag=True):
     """The numbers of report.html (report_page.facts) for this results folder. tag=False leaves out the person's Slack
     threads with Claude (source claude_tag): the tasks, their turns, and the active time counted for them."""
     import report_page
-    eps = pl.jl(pl.EPISODES)
+    eps, agents = pl.jl(pl.EPISODES), pl.jl(pl.AGENTS)
     if not tag:
         logs = lambda session: share_bundle.source_of(session) != "claude_tag"   # noqa: E731
         rows, eps = [r for r in rows if logs(r["session"])], [e for e in eps if logs(e["session"])]
+    human_min = pl.human_minutes_all(eps)   # before the turns of left-out tasks go: the gaps are between real turns
+    _, gone_turns, gone_runs = pl.left_out_parts()
+    eps = [e for e in eps if e["id"] not in gone_turns]
+    agents = [a for a in agents if a["id"] not in gone_runs]
     meta = json.load(open(os.path.join(pl.W, "meta.json")))
     days = (dt.date.fromisoformat(meta["until"]) - dt.date.fromisoformat(meta["since"])).days   # the window's calendar days
     cost = pl.judge_cost()   # per step, from the judge records; the page shows the total of every answered request
     unrecorded = round(pl.analysis_cost()["usd"] - sum(cost.values()), 2)
     if unrecorded > 0:
         cost["requests whose answer was not kept"] = unrecorded
-    return report_page.facts(rows, eps, pl.jl(pl.AGENTS), pl.human_minutes_all(eps), cost, window_days=days,
+    return report_page.facts(rows, eps, agents, human_min, cost, window_days=days,
                              reasons=intervention_reasons(pl))
 
 

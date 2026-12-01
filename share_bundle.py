@@ -441,6 +441,13 @@ def build(cc, pl, I, run_id, rows):
     for se in by_session.values():
         se.sort(key=lambda e: e["ts"])
     next_turn = {a["id"]: b["id"] for se in by_session.values() for a, b in zip(se, se[1:])}
+    # Tasks left out after the task judge (pipeline.left_out, 2026-12-01) are not in rows; their turns, sub-agent
+    # runs, labels and outputs are left out here too, and their judge calls keep only what they cost. A session with
+    # none of its turns left is left out; one with some keeps only those.
+    gone, gone_turns, gone_runs = pl.left_out_parts()
+    eps = [e for e in eps if e["id"] not in gone_turns]
+    agents = [a for a in agents if a["id"] not in gone_runs]
+    by_session = {sid: kept for sid, se in by_session.items() if (kept := [e for e in se if e["id"] not in gone_turns])}
     t = collections.OrderedDict((name, []) for name in TABLES)
     # Every row that is about tasks says where they come from, so Slack threads with Claude (claude_tag, much weaker
     # evidence than a coding agent's own log) can always be told apart from the logs (2026-11-27)
@@ -474,7 +481,7 @@ def build(cc, pl, I, run_id, rows):
             codex_exec_launches=e.get("codex_exec_launches"), codex_exec_unlogged=e.get("codex_exec_unlogged"),
             **detail_fields(e.get("detail"))))
 
-    run_of = {a["agent_id"]: a["id"] for a in agents}
+    run_of = {a["agent_id"]: a["id"] for a in agents}   # a parent run left out is named as no run
     for a in agents:
         t["subagent_runs"].append(dict(
             run=I.unit(a["id"]), session=I.session(a["session"]), kind=a["kind"], parent_type=a["parent_type"],
@@ -487,7 +494,7 @@ def build(cc, pl, I, run_id, rows):
             prompt_chars=len(a.get("prompt") or ""), models=mapped(a.get("models"), model_name), **detail_fields(a.get("detail"))))
 
     by_task = {r["task_id"]: r for r in rows}
-    labelled = {x["task_id"]: x for x in pl.jl(pl.QUESTIONS) if x.get("question") == "interventions"}   # the latest answer
+    labelled = {x["task_id"]: x for x in pl.jl(pl.QUESTIONS) if x.get("question") == "interventions" and x["task_id"] not in gone}   # the latest answer
     turn_of = {e["id"]: e for e in eps}
     if any(by_task.get(tid, {}).get("kind") == "subagent" and x.get("items") for tid, x in labelled.items()):
         # a sub-agent run's turns (its instruction, then further messages from its launcher) are not in the turns file:
@@ -509,14 +516,16 @@ def build(cc, pl, I, run_id, rows):
                     r["episode_ids"][int(k) - 1] if k.isdigit() and 0 < int(k) <= len(r["episode_ids"]) else None
             e = turn_of.get(msg) or {}
             t["interventions"].append(dict(
-                task_id=tid, source=src_task.get(tid), k=k, turn=I.unit(msg) if r and r["kind"] == "session" else None, ts=e.get("ts"),
+                task_id=tid, source=src_task.get(tid), k=k, turn=I.unit(msg) if r and r["kind"] == "session" and msg not in gone_turns else None, ts=e.get("ts"),
                 prompt_chars=len(e.get("prompt") or "") if e else None, label=it.get("label"),
                 runner_up=it.get("runner_up"), answers_agent=it.get("answers_agent"), typed=k in typed.get(tid, ()), **reason_fields(why.get(tid, {}).get(k), leaf)))
 
     for rec in pl.jl(pl.OUTPUTS):
         for o in rec["outputs"]:
-            t["outputs"].append(dict(output_id=o["id"], week=rec["week"], carried=o.get("carried"), task_ids=o["task_ids"],
-                                       sources=sources(o["task_ids"])))
+            ids = [i for i in o["task_ids"] if i not in gone]
+            if ids:
+                t["outputs"].append(dict(output_id=o["id"], week=rec["week"], carried=o.get("carried"), task_ids=ids,
+                                           sources=sources(ids)))
 
     info = {x["session"]: x for x in pl.jl(pl.SESSION_INFO)}
     client = {x["session"]: x for x in pl.jl(os.path.join(pl.W, "sessions.jsonl"))}
@@ -537,13 +546,16 @@ def build(cc, pl, I, run_id, rows):
         for x in pl.jl(path):
             tok = x.get("tokens") if isinstance(x.get("tokens"), dict) else {}
             n = len(x.get("tasks") or x.get("verdicts") or x.get("outputs") or [])
+            tid = x.get("task_id") or (x.get("key") if step == "lasting2" else None)
+            out = tid in gone   # a call about a task left out: what it cost, and nothing that names the task
             t["judge_calls"].append(dict(
-                step=step, question=x.get("question"), task_id=x.get("task_id") or (x.get("key") if step == "lasting2" else None),
-                n=n or None, sources=sources(x=x), value=x.get("value") if step == "questions" and is_num(x.get("value")) else None, model=model_name(x["model"]) if x.get("model") else None,
+                step=step, question=x.get("question"), task_id=None if out else tid,
+                n=n or None, sources=None if out else sources(x=x),
+                value=x.get("value") if step == "questions" and is_num(x.get("value")) and not out else None, model=model_name(x["model"]) if x.get("model") else None,
                 effort=closed(EFFORTS)(x["effort"]) if x.get("effort") else None, cost_usd=x.get("cost"), chars=x.get("chars"),
                 cache_read=x.get("cache_read"), cache_write=x.get("cache_write"),
                 tokens={k: v for k, v in tok.items() if is_num(v)} or None,
-                reason=x.get("reason"), superseded=None))
+                reason=None if out else x.get("reason"), superseded=None))
     steps = {"tasks": "tasks", "subagents": "subagents", "questions": "questions", "outputs": "outputs", "lasting1": "lasting1", "lasting2": "lasting2"}
     for x in pl.jl(pl.SUPERSEDED):   # calls whose answers are out of use: what they cost, and nothing that names a task
         tok = x.get("tokens") if isinstance(x.get("tokens"), dict) else {}

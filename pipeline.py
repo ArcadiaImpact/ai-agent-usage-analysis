@@ -1493,6 +1493,33 @@ def artefact_hints(turns):
     return out
 
 
+def left_out(rows=None, labels=None):
+    """Task ids left out of everything after the task judge (2026-12-01): tasks with no task code ("0": not AI R&D, too
+    little evidence, or AI R&D with no matching code), and sub-agent runs launched from a task that is left out, up
+    the chain. They get no further judge calls, are not evidence for other tasks' judges, and are not in the report
+    or the share files: people use the same account for private things, and the survey asks what share of their work
+    the logs hold. labels: sub-agent task id -> a task code not yet written to work/tasks.jsonl."""
+    rows = jl(TASKS) if rows is None else rows
+    labels = labels or {}
+    by = {r["task_id"]: r for r in rows}
+
+    def gone(r, seen):
+        if labels.get(r["task_id"], r.get("subtask")) == "0":
+            return True
+        p = r.get("parent_task") if r["kind"] == "subagent" else None
+        return bool(p and p in by and p not in seen and gone(by[p], seen | {r["task_id"]}))
+    return {r["task_id"] for r in rows if gone(r, set())}
+
+
+def left_out_parts(rows=None):
+    """(task ids, turn ids, sub-agent run ids) left out (left_out): the turns of left-out session tasks and the runs of
+    left-out sub-agent tasks."""
+    rows = jl(TASKS) if rows is None else rows
+    gone = left_out(rows)
+    return (gone, {i for r in rows if r["task_id"] in gone and r["kind"] == "session" for i in r["episode_ids"]},
+            {r["unit"] for r in rows if r["task_id"] in gone and r["kind"] == "subagent"})
+
+
 def lasting_targets(rows):
     """Who the outcome judge judges: session tasks with research work (not "0"). Sub-agent tasks are not judged: they
     serve their launcher's task."""
@@ -1517,7 +1544,8 @@ def step_lasting():
     out_of = output_of_task() if os.path.exists(OUTPUTS) else {}
     if not out_of:
         print("lasting: no outputs yet (run the outputs step first to mark same-output tasks); going on without", flush=True)
-    sess = sorted((r for r in rows if r["kind"] == "session"), key=lambda r: (r["start"], r["task_id"]))
+    gone = left_out(rows)   # not evidence either, and not in what came next (2026-12-01)
+    sess = sorted((r for r in rows if r["kind"] == "session" and r["task_id"] not in gone), key=lambda r: (r["start"], r["task_id"]))
     P = lambda t: cc.P(t + ":00+00:00")
     data_end = max(P(r["end"]) for r in rows)
     files_of = lambda r: sorted({os.path.basename(str(f)) for i in r["episode_ids"] for f in turns[i].get("edited") or []})
@@ -1902,6 +1930,7 @@ def completed(task, answers=None, later=True):
 QUESTION_NAMES = ["human_time", "interventions", "autonomy", "report_accuracy", "consequential_actions", "ask_specificity",
                   "subagent_labels", "intervention_reasons"]
 # the first runs alone per task (it writes the cache); human_time always makes a call. Four more: 2026-11-26.
+# A sub-agent task asks subagent_labels first instead: a run with no task code ("0") gets nothing more (2026-12-01).
 # Session tasks: every question but subagent_labels. Sub-agent tasks: human_time, report_accuracy, consequential_actions
 # and subagent_labels; the others get a record without a call (NOT_FOR_SUBAGENTS).
 # AFTER_INTERVENTIONS run after the others, since they read the interventions answer (2026-11-27).
@@ -2409,7 +2438,8 @@ def ask_questions(only, out_path, label):
     accuracy, consequential actions, ask specificity and intervention reasons (sub-agent tasks get autonomy 5 and no
     ask specificity, interventions or reasons, without a call), with the main judge model, into out_path. Per task the
     first question runs alone, then the rest in parallel, then intervention reasons (it needs the interventions answer),
-    all on the same task block. only: a set of task ids to judge (None: all)."""
+    all on the same task block. Tasks left out (left_out) get none; a sub-agent task asks subagent_labels first, and
+    a run labelled "0" stops there (2026-12-01). only: a set of task ids to judge (None: all)."""
     need_fulltext()
     rows, turns, text = task_turns()
     order, pos = unit_turn_order()
@@ -2443,7 +2473,10 @@ def ask_questions(only, out_path, label):
     okey = lambda tid, m: f"{tid}|{OTHER_MODEL}|{m}"   # noqa: E731
     stale = lambda tid: ([q for q in QUESTION_NAMES if done.get(f"{tid}|{q}", {}).get("sig") != sig(tid, q)],   # noqa: E731
                          [m for m in others if done.get(okey(tid, m), {}).get("sig") != sig(tid, "human_time")])
-    todo = [r for r in rows if (only is None or r["task_id"] in only) and any(stale(r["task_id"]))]
+    sub_code = {x["task_id"]: x["value"].get("onet_task") for x in done.values()
+                if x.get("question") == "subagent_labels" and isinstance(x.get("value"), dict)}   # labelled, maybe not yet in tasks.jsonl
+    gone = left_out(rows, sub_code)   # no questions for tasks left out (2026-12-01)
+    todo = [r for r in rows if r["task_id"] not in gone and (only is None or r["task_id"] in only) and any(stale(r["task_id"]))]
     lock = threading.Lock()
     tally = {m: [0, 0] for m in others}   # per other model: calls that worked, calls that failed
     print(f"{label}: {len(rows) if only is None else len(only)} task(s) x {len(QUESTION_NAMES)} question(s); {len(todo)} task(s) to judge with {judge_model()}"
@@ -2499,6 +2532,8 @@ def ask_questions(only, out_path, label):
             if q == "interventions":
                 ivs[r["task_id"]] = rec
             return 0.0
+        if q == "subagent_labels":
+            sub_code[r["task_id"]] = value["onet_task"]
         extras = intervention_extras(out["items"], typed[r["task_id"]]) if q == "interventions" else {}
         rec = dict(base, **judged_by(), **{"value": value, **extras}, items=out["items"], rationale=out["rationale"], cost=cost,
                    block_chars=len(block), question_chars=len(question),
@@ -2539,7 +2574,12 @@ def ask_questions(only, out_path, label):
     def one(r):
         qs, ms = stale(r["task_id"])
         qs = [q for q in qs if q not in AFTER_INTERVENTIONS]
+        if r["kind"] == "subagent" and "subagent_labels" in qs:   # a sub-agent run's own task code first: "0" ends it here
+            qs.remove("subagent_labels")
+            qs.insert(0, "subagent_labels")
         spent = ask(r, qs[0]) if qs else 0.0
+        if sub_code.get(r["task_id"]) == "0":
+            return spent
         rest = [lambda q=q: ask(r, q) for q in qs[1:]] + [lambda m=m: ask_other(r, m) for m in ms]
         if rest:
             with cf.ThreadPoolExecutor(len(rest)) as ex:
@@ -2553,7 +2593,9 @@ def ask_questions(only, out_path, label):
         if bad:
             print(f"{label}: human time from {m}: {ok} estimate(s), {bad} failed", flush=True)
     got = [x for x in jl(out_path) if x["key"].split("|")[1] in QUESTION_NAMES]
-    later = [x for x in got if x["question"] != QUESTION_NAMES[0] and not x.get("no_call") and x.get("rationale") != "nothing to label"]   # calls only
+    kinds = {r["task_id"]: r["kind"] for r in rows}
+    opener = lambda x: "subagent_labels" if kinds.get(x["task_id"]) == "subagent" else QUESTION_NAMES[0]   # noqa: E731  the call that writes the cache
+    later = [x for x in got if x["question"] != opener(x) and not x.get("no_call") and x.get("rationale") != "nothing to label"]   # calls only
     if later:
         hit = sum(1 for x in later if x.get("cache_read", 0) > 0)
         print(f"{label}: {hit}/{len(later)} later question(s) read the task from the prompt cache", flush=True)
@@ -2586,8 +2628,10 @@ def coverage():
         if x.get("failed"):
             gave_up[x["key"]].append("outcome stage 2")
     slack = {x["session"][:8]: x for root in cc.roots() for x in jl(os.path.join(root, "slack_threads.jsonl"))}
-    out = {}
+    out, gone = {}, left_out(rows)
     for r in rows:
+        if r["task_id"] in gone:   # left out of everything (2026-12-01)
+            continue
         st = {}
         task_block(r, rows, turns, text, order, pos, task_of_turn, st)
         a = agents.get(r["unit"]) if r["kind"] == "subagent" else None
@@ -2687,7 +2731,7 @@ def doctor():
             q[x["key"]] = x
         asked = {x["task_id"] for x in q.values()}
         scope = json.load(open(QUESTION_SCOPE)) if os.path.exists(QUESTION_SCOPE) else sorted(asked)
-        ids = {r["task_id"] for r in rows}
+        ids = {r["task_id"] for r in rows} - left_out(rows)
         scope = ids if scope is None else set(scope) & ids   # every task the questions step was meant to cover
         gaps = sum(1 for t in scope for name in QUESTION_NAMES if f"{t}|{name}" not in q)
         check("questions missing on tasks the questions step covers", gaps, gaps == 0, 0,
@@ -2789,9 +2833,11 @@ def step_outputs():
     """Group each week's session tasks (Monday to Sunday) into outputs: one deliverable or question, at the level the
     researcher would name it to a colleague. Weeks run in order; each sees last week's outputs, and an output that
     carries on keeps its id. Sub-agent tasks follow the task that launched them (output_of_task)."""
-    rows = [r for r in jl(TASKS) if r["kind"] == "session"]
-    if not rows:
+    all_rows = jl(TASKS)
+    if not any(r["kind"] == "session" for r in all_rows):
         raise SystemExit("outputs: run the tasks step first")
+    gone = left_out(all_rows)
+    rows = [r for r in all_rows if r["kind"] == "session" and r["task_id"] not in gone]
     need_fulltext()
     import hashlib
     names, system = onet_names(), judge_prompt("outputs")
