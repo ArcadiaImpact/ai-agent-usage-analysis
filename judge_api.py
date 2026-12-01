@@ -27,9 +27,20 @@ from OpenAI's reply (_answer_openai) and comes back as the same dictionary, and 
 names used for Claude (_usage_openai), so the code that prices and records a call is the same for both. The key goes in
 the Authorization header and nowhere else. Field names and error codes are from OpenAI's API reference and its guides
 on structured outputs, prompt caching, error codes and spend limits, read 2026-11-27.
+
+The OpenRouter path (2026-12-01). A key that starts with sk-or- is OpenRouter's (checked before the generic sk-, so an
+OpenRouter key is never sent to OpenAI). OpenRouter is called on its Anthropic-compatible Messages endpoint with the
+same Claude request body, the same Claude models under OpenRouter's names (openrouter_id: claude-opus-5-5 ->
+anthropic/claude-opus-5.5) and the same way of reading the answer, plus a `provider` block (judge.openrouter_provider
+in study_config.json) that sends the request to Anthropic only, with no fallback to another company and no provider
+that keeps or trains on the text. The key goes in the Authorization header and nowhere else; no anthropic-version.
+The reply's usage carries the token counts under Claude's names, and `cost`: what OpenRouter charged, in USD credits,
+which is used as the call's cost. Field names are from OpenRouter's API reference (Messages, errors, provider routing,
+prompt caching, usage accounting), read 2026-12-01; no real request has been made yet.
 """
 import json
 import os
+import re
 import socket
 import time
 import urllib.error
@@ -38,7 +49,11 @@ import urllib.request
 
 API_URL = "https://api.anthropic.com/v1/messages"
 OPENAI_URL = "https://api.openai.com/v1/responses"
-URLS = {"anthropic": API_URL, "openai": OPENAI_URL}
+OPENROUTER_URL = "https://openrouter.ai/api/v1/messages"
+URLS = {"anthropic": API_URL, "openai": OPENAI_URL, "openrouter": OPENROUTER_URL}
+# Sent with every OpenRouter request unless judge.openrouter_provider in study_config.json says otherwise: Anthropic
+# only, no fallback to another provider, no provider that collects data, zero data retention endpoints only.
+OPENROUTER_PROVIDER = {"only": ["anthropic"], "allow_fallbacks": False, "data_collection": "deny", "zdr": True}
 API_VERSION = "2026-10-21"
 MAX_TOKENS = 16000                 # the answers are short; thinking counts toward this too
 OPENAI_MAX_TOKENS = 32000          # reasoning counts toward this too; OpenAI's reasoning guide says to leave at least 25,000
@@ -59,14 +74,16 @@ class BadKey(RuntimeError):
     """The API did not accept the key."""
 
 
-NAMES = {"anthropic": "an Anthropic", "openai": "an OpenAI"}
+NAMES = {"anthropic": "an Anthropic", "openai": "an OpenAI", "openrouter": "an OpenRouter"}
 
 
 def provider_of(key):
-    """'anthropic' or 'openai': the company whose API this key is for, read from how the key starts. CCUSAGE_JUDGE_PROVIDER
-    names it for a key that starts neither way; it cannot send a key to the other company."""
+    """'anthropic', 'openai' or 'openrouter': the company whose API this key is for, read from how the key starts
+    (sk-or- before the generic sk-). CCUSAGE_JUDGE_PROVIDER names it for a key that starts no known way; it cannot
+    send a key to another company."""
     key = key or ""
-    named = "anthropic" if key.startswith("sk-ant-") else "openai" if key.startswith("sk-") else None
+    named = ("anthropic" if key.startswith("sk-ant-") else "openrouter" if key.startswith("sk-or-")
+             else "openai" if key.startswith("sk-") else None)
     forced = os.environ.get("CCUSAGE_JUDGE_PROVIDER")
     if forced and forced not in URLS:
         raise ApiError(f"CCUSAGE_JUDGE_PROVIDER must be one of: {', '.join(URLS)}")
@@ -76,9 +93,30 @@ def provider_of(key):
 
 
 def provider_of_model(model):
-    """'anthropic' or 'openai' from a model name, or None when the name says neither."""
+    """'anthropic', 'openai' or 'openrouter' from a model name, or None when the name says none of them. OpenRouter's
+    names are vendor/model (anthropic/claude-opus-5.5): answers given through OpenRouter are kept apart from answers
+    given by the same model called directly, as answers from two companies' APIs are."""
     m = (model or "").lower()
+    if "/" in m and not m.startswith("arn:"):
+        return "openrouter"
     return "anthropic" if "claude" in m else "openai" if m.startswith("gpt-") else None
+
+
+def openrouter_id(model):
+    """OpenRouter's name for a Claude model: claude-sonnet-5-5 -> anthropic/claude-sonnet-5.5. A name that already
+    has a vendor/ is returned as it is."""
+    if "/" in model:
+        return model
+    return "anthropic/" + re.sub(r"-(\d+)-(\d+)$", r"-\1.\2", model)
+
+
+def openrouter_provider():
+    """The provider block sent to OpenRouter: judge.openrouter_provider from study_config.json, else OPENROUTER_PROVIDER."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "study_config.json")) as fh:
+            return json.load(fh)["judge"].get("openrouter_provider") or OPENROUTER_PROVIDER
+    except (OSError, ValueError, KeyError):
+        return OPENROUTER_PROVIDER
 
 
 def api_url(provider="anthropic"):
@@ -133,13 +171,20 @@ def request_body_openai(system, schema, prompt, model, effort):
             "text": {"format": {"type": "json_schema", "name": "judge_answer", "schema": schema, "strict": True}}}
 
 
+def request_body_openrouter(system, schema, prompt, model, effort):
+    """The Claude request body for OpenRouter's Messages endpoint, with the provider block that keeps it on Anthropic."""
+    return dict(request_body(system, schema, prompt, model, effort), provider=openrouter_provider())
+
+
 def _error(status, raw):
-    """(type, message, code) from an error response body (Claude: error.details.error_code; OpenAI: error.code)."""
+    """(type, message, code) from an error response body (Claude: error.details.error_code; OpenAI: error.code;
+    OpenRouter: error.error_type, its own name for the error, kept where Claude's error.type is too coarse)."""
     try:
         e = json.loads(raw).get("error") or {}
     except (ValueError, AttributeError):
         return None, raw[:300], None
-    return e.get("type"), str(e.get("message") or "")[:300], e.get("code") or (e.get("details") or {}).get("error_code")
+    return (e.get("error_type") or e.get("type"), str(e.get("message") or "")[:300],
+            e.get("code") or (e.get("details") or {}).get("error_code"))
 
 
 # OpenAI: the account cannot pay or is over a cap. They come as 429 like a rate limit, and waiting does not help.
@@ -147,9 +192,9 @@ OPENAI_NO_MONEY = {"insufficient_quota", "credit_balance_exhausted", "billing_ha
                    "project_spend_limit_exceeded", "organization_usage_limit_exceeded"}
 
 
-def _cannot_pay(provider, status, kind, msg, code):
-    if status == 402:
-        return True
+def _cannot_pay(provider, status, kind, msg, code, after=None):
+    if status == 402:   # OpenRouter: a 402 with Retry-After is its in-flight budget, which frees up; waited out
+        return not (provider == "openrouter" and after)
     if provider == "openai":
         return kind in OPENAI_NO_MONEY or code in OPENAI_NO_MONEY
     return code == "enforced_spend_limit_reached" or "credit balance is too low" in msg.lower()
@@ -240,13 +285,14 @@ def call(system, schema, prompt, model, effort, timeout, key, on_busy=None, slee
         except ApiError as e:
             e.usage = usage
             raise
-    body = request_body(system, schema, prompt, model, effort)
-    d = _post(body, timeout, key, on_busy, sleep)
+    provider = provider_of(key)   # anthropic, or openrouter: the same Messages request and reply
+    body = (request_body_openrouter if provider == "openrouter" else request_body)(system, schema, prompt, model, effort)
+    d = _post(body, timeout, key, on_busy, sleep, provider)
     usage = d.get("usage") or {}
     try:
         if "tools" in body and d.get("stop_reason") == "end_turn" and not any(b.get("type") == "tool_use" for b in d.get("content") or []):
             body = dict(body, messages=body["messages"] + [{"role": "assistant", "content": d["content"]}, {"role": "user", "content": NUDGE}])
-            d = _post(body, timeout, key, on_busy, sleep)
+            d = _post(body, timeout, key, on_busy, sleep, provider)
             usage = _add(usage, d.get("usage") or {})
         return _answer(d), usage
     except ApiError as e:
@@ -257,7 +303,9 @@ def call(system, schema, prompt, model, effort, timeout, key, on_busy=None, slee
 def _post(body, timeout, key, on_busy, sleep, provider="anthropic"):
     """Send one request and return the API's reply, waiting out the times it is busy."""
     data = json.dumps(body).encode()
-    auth = {"authorization": f"Bearer {key}"} if provider == "openai" else {"x-api-key": key, "anthropic-version": API_VERSION}
+    auth = {"authorization": f"Bearer {key}"} if provider in ("openai", "openrouter") else {"x-api-key": key, "anthropic-version": API_VERSION}
+    if provider == "openrouter":   # how OpenRouter names the app on its activity page: the kit's name, nothing about the person
+        auth["x-title"] = "agent-logs-analysis"
     headers = dict(auth, **{"content-type": "application/json", "user-agent": "agent-logs-analysis"})
     url = api_url(provider)
     last = ""
@@ -274,11 +322,14 @@ def _post(body, timeout, key, on_busy, sleep, provider="anthropic"):
             after = e.headers.get("retry-after") if e.headers else None
             if status in (401, 403):
                 raise BadKey(f"the API did not accept the key ({last})") from None
-            if _cannot_pay(provider, status, kind, msg, code):
+            if _cannot_pay(provider, status, kind, msg, code, after):
                 raise Limit(f"the account cannot pay for this call ({last})") from None
             if provider == "openai" and code == "model_not_found":   # every call would fail the same way: stop the run
                 raise BadKey(f"the key cannot use the judge model {body.get('model')}: its project may not allow the model ({last})") from None
-            if status == 429 or status >= 500:
+            if provider == "openrouter" and status == 503 and "routing" in msg.lower():   # the provider block cannot be met: never will
+                raise ApiError(f"OpenRouter has no provider for {body.get('model')} that meets the routing rules "
+                               f"(Anthropic only, no data retention; judge.openrouter_provider) ({last})") from None
+            if status in (402, 429) or status >= 500:   # 402 here: OpenRouter's in-flight budget (see _cannot_pay)
                 try:
                     wait = min(LONGEST_WAIT, float(after)) if after else wait
                 except ValueError:

@@ -32,7 +32,7 @@ def load_config(path=os.path.join(HERE, "study_config.json")):
     """study_config.json holds everything that must be identical across respondents. Unknown keys are errors."""
     cfg = json.load(open(path))
     allowed = {"study_id": None, "window": {"days", "until"},
-               "judge": {"model", "openai_model", "effort", "episodes_per_call", "parallel_calls", "attempts_per_call", "max_attempts_total",
+               "judge": {"model", "openai_model", "openrouter_model", "openrouter_provider", "effort", "episodes_per_call", "parallel_calls", "attempts_per_call", "max_attempts_total",
                          "timeout_seconds", "human_time_models"},
                "timing": {"idle_gap_minutes", "hours_per_workday"},
                "validation": {"n_tasks", "min_prompts_per_task", "seed"}, "prices_usd_per_mtok": None}
@@ -338,6 +338,8 @@ def marks_and_tools(recs):
 
 def price(model, u):
     m = (model or "").lower()
+    if m.startswith("anthropic/"):   # OpenRouter's name (anthropic/claude-opus-5.5) -> claude-opus-5-5, as the price list writes it
+        m = re.sub(r"(\d)\.(\d)", r"\1-\2", m.split("/", 1)[1])
     for key, pin, pout, *rest in PRICES:
         if key in m:
             cc = u.get("cache_creation") or {}

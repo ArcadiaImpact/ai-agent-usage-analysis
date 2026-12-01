@@ -42,7 +42,8 @@ The key is never read from the command line. The participant saves it in their o
 the chat anyway, the agent pipes it to key-save --pasted, since it is in the transcript already (2026-12-01). No key,
 no judging: analyze sets CCUSAGE_REQUIRE_JUDGE_KEY, so pipeline.judge_key uses only the organisation's key saved
 with key-save. Judge calls are requests to the API of the company that issued the key: Anthropic's (Claude) for a key
-that starts with sk-ant-, OpenAI's for any other key that starts with sk- (judge_api.py). key-save and key-check both say which, so the participant knows where their text goes.
+that starts with sk-ant-, OpenRouter's for one that starts with sk-or- (the same Claude models, sent on to Anthropic
+only), OpenAI's for any other key that starts with sk- (judge_api.py). key-save and key-check both say which, so the participant knows where their text goes.
 Standard library only.
 """
 import argparse
@@ -177,19 +178,24 @@ def use_key():
     os.environ["CCUSAGE_REQUIRE_JUDGE_KEY"] = "1"
 
 
-COMPANY = {"anthropic": "Anthropic", "openai": "OpenAI"}   # whose API a key is for, as shown to the participant
+COMPANY = {"anthropic": "Anthropic", "openai": "OpenAI", "openrouter": "OpenRouter"}   # whose API a key is for, as shown to the participant
+# Said after the company for an OpenRouter key: where OpenRouter sends the text (judge.openrouter_provider)
+ONWARD = {"openrouter": ", which passes it on to Anthropic only, with data retention off"}
 
 
 def key_company(key):
-    """'anthropic' or 'openai': the company a pasted key is from, by how it starts. Stops for anything else."""
+    """'anthropic', 'openrouter' or 'openai': the company a pasted key is from, by how it starts. Stops for anything else."""
     if key.startswith("sk-ant-"):
         return "anthropic"
+    if key.startswith("sk-or-"):   # before the generic sk-: an OpenRouter key is never taken for an OpenAI one
+        return "openrouter"
     if key.startswith("sk-admin-"):
         raise SystemExit("that is an OpenAI admin key: it manages an organisation and cannot run the analysis. Ask for a "
                          "project API key instead. Nothing saved.")
     if key.startswith("sk-"):
         return "openai"
-    raise SystemExit("that does not look like an Anthropic API key (it starts with sk-ant-) or an OpenAI API key (it "
+    raise SystemExit("that does not look like an Anthropic API key (it starts with sk-ant-), an OpenRouter API key (it "
+                     "starts with sk-or-) or an OpenAI API key (it "
                      "starts with sk-). Nothing saved.")
 
 
@@ -202,17 +208,18 @@ def key_save(args):
                          "appears in a chat or a transcript.")
     else:
         key = getpass.getpass(f"Paste {KEY_NAME} (input is hidden), then press Enter: ").strip()
-    company = COMPANY[key_company(key)]
+    which = key_company(key)
+    company, onward = COMPANY[which], ONWARD.get(which, "")
     os.makedirs(os.path.dirname(KEY_FILE), exist_ok=True)
     fd = os.open(KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as fh:
         fh.write(key + "\n")
     os.chmod(KEY_FILE, 0o600)
     if pasted:
-        print(f"key-save: saved, an API key from {company}. The text of the logs will be sent to {company}'s API to be "
+        print(f"key-save: saved, an API key from {company}. The text of the logs will be sent to {company}'s API{onward} to be "
               "labelled. The key is deleted when the analysis finishes.")
         return
-    print(f"Saved: an API key from {company}. The text of your logs will be sent to {company}'s API to be labelled. "
+    print(f"Saved: an API key from {company}. The text of your logs will be sent to {company}'s API{onward} to be labelled. "
           "Go back to Claude Code and say you're done. The key is deleted when the analysis finishes.")
 
 
@@ -234,7 +241,8 @@ def key_check(args):
         raise SystemExit("key-check FAILED: a test judge call on the saved key did not work. Likely causes: the key was "
                          "mistyped, revoked or out of budget, or there is no network."
                          f"\n  Detail: {str(ex)[-300:]}")
-    print(f"key-check: ok. The text of your logs will be sent to {COMPANY[pl.judge_provider()]}'s API (judge model {pl.judge_model()}).")
+    which = pl.judge_provider()
+    print(f"key-check: ok. The text of your logs will be sent to {COMPANY[which]}'s API{ONWARD.get(which, '')} (judge model {pl.judge_model()}).")
     print(f"key-check: ok. Judge calls will be billed to {KEY_NAME}, not to your plan (test call ${cost:.4f}).")
 
 
@@ -728,10 +736,14 @@ def check_summary(o, path=""):
         for k, v in o.items():
             if k == "manifest" and not path:
                 continue
-            if not re.fullmatch(r"[A-Za-z0-9_.\-]{1,40}", str(k)):
+            # under a by_model table the keys are model names, which a gateway writes vendor/model (OpenRouter, 2026-12-01)
+            model_key = path.endswith("by_model") and re.fullmatch(share_bundle.MODEL, str(k))
+            if not model_key and not re.fullmatch(r"[A-Za-z0-9_.\-]{1,40}", str(k)):
                 bad.append(f"{path}: a key")
                 continue
             if k in IDENT and isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9._\-]{1,80}", v):
+                continue
+            if k == "judge_model" and isinstance(v, str) and re.fullmatch(share_bundle.MODEL, v):
                 continue
             bad += check_summary(v, f"{path}.{k}")
     elif isinstance(o, list):

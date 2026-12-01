@@ -55,7 +55,7 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
    **How it works:**
 
    - **Your logs stay on this machine.** Raw logs never reach the Arcadia Impact Alignment Team.
-   - **API cost.** To label your work, the text of your logs (and of your Slack threads, if included) is sent to the API of the company that issued the API key your organisation gave you for this study: Anthropic's for an Anthropic key, OpenAI's for an OpenAI key. Text that looks like a password or API key is removed first. Arcadia Impact reimburses your organisation.
+   - **API cost.** To label your work, the text of your logs (and of your Slack threads, if included) is sent to the API of the company that issued the API key your organisation gave you for this study: Anthropic's for an Anthropic key, OpenRouter's for an OpenRouter key (it passes the text on to Anthropic only, with data retention off), OpenAI's for an OpenAI key. Text that looks like a password or API key is removed first. Arcadia Impact reimburses your organisation.
    - **Slack, if you agree.** The threads you started with @Claude in the last 30 days, in public and private channels, are analysed like your logs, and their results are marked as Slack threads. Messages other people wrote are redacted, and direct messages are never read. The messages stay on your machine. Reading in Slack messages has to use your currently active Claude plan, but analysing them is done using the API key your organisation gave you for this study.
 
    **Outputs:**
@@ -93,9 +93,10 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
 3. **The key.** Run `key-command`. Your whole next message is the text it printed between the lines
    `---- message for the participant ----` and `---- end ----`, copied exactly in the same way as the opening text. Do
    not show the marker lines. Wait for them to say it is done. Then run `key-check`. If it fails, show the message and
-   stop. It prints which company's API the text of their logs will be sent to (Anthropic's or OpenAI's: the key decides) and the judge model: tell them both, in those words. If
-   it is OpenAI's API, ask them to confirm that they are fine with it before you go on; if they are not, run
-   `key-delete` and stop.
+   stop. It prints which company's API the text of their logs will be sent to (Anthropic's, OpenRouter's or OpenAI's:
+   the key decides) and the judge model: tell them both, in those words. If it is OpenRouter's API, also say that
+   OpenRouter passes the text on to Anthropic only, with data retention off. If it is OpenAI's or OpenRouter's API,
+   ask them to confirm that they are fine with it before you go on; if they are not, run `key-delete` and stop.
 
 4. **Estimate, and the final yes.** Run `estimate`. Your whole next message is the text it printed between the lines
    `---- message for the participant ----` and `---- end ----`, copied exactly, character for character: no greeting

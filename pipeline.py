@@ -40,7 +40,8 @@ Writes, under work/ (PRIVATE = holds titles, rationales or transcript text; neve
 Settings come from study_config.json (judge model, effort, timeouts; judge.human_time_models: the other models that
 also estimate human time, an empty list for the main judge model only). Set CCUSAGE_JUDGE_API_KEY to bill judge calls to an API key we provide
 instead of your Claude plan; it is passed to the judge calls only. If that key is an OpenAI key the judges are
-requests to OpenAI's API with judge.openai_model (judge_api.py, "The OpenAI path").
+requests to OpenAI's API with judge.openai_model (judge_api.py, "The OpenAI path"); if it is an OpenRouter key, to
+OpenRouter with judge.openrouter_model, sent on to Anthropic only (judge_api.py, "The OpenRouter path").
 """
 import collections
 import concurrent.futures as cf
@@ -282,7 +283,7 @@ def judge_key():
 
 
 def judge_provider():
-    """'anthropic' or 'openai': whose API the judges call, from the judge key (judge_api.provider_of). Without a key
+    """'anthropic', 'openai' or 'openrouter': whose API the judges call, from the judge key (judge_api.provider_of). Without a key
     (steps that make no call, and tests with a stand-in judge) it is Anthropic's unless CCUSAGE_JUDGE_PROVIDER says otherwise."""
     try:
         return judge_api.provider_of(judge_key())
@@ -293,8 +294,14 @@ def judge_provider():
 
 
 def judge_model():
-    """The main judge model: judge.model in study_config.json, or judge.openai_model when the key is an OpenAI key."""
-    return cc.CFG["judge"]["openai_model"] if judge_provider() == "openai" else cc.JUDGE_MODEL
+    """The main judge model: judge.model in study_config.json, judge.openai_model for an OpenAI key, or
+    judge.openrouter_model (the same Claude model under OpenRouter's name) for an OpenRouter key."""
+    provider = judge_provider()
+    if provider == "openai":
+        return cc.CFG["judge"]["openai_model"]
+    if provider == "openrouter":
+        return cc.CFG["judge"].get("openrouter_model") or judge_api.openrouter_id(cc.JUDGE_MODEL)
+    return cc.JUDGE_MODEL
 
 
 JUDGE_FILES = (JUDGED_TASKS, JUDGED_SUB, QUESTIONS, OUTPUTS, LASTING1, LASTING2)   # the answers in use (not superseded ones or failures)
@@ -350,16 +357,25 @@ def judge_call(system, schema, prompt, timeout=None, model=None, usage=False):
     except judge_api.BadKey as e:
         raise KeyRefused(str(e)) from None
     except judge_api.ApiError as e:
-        _TL.cost = cc.price(model, e.usage) or 0.0 if e.usage else 0.0   # an answer that could not be used was still paid for
+        _TL.cost = call_cost(model, e.usage) if e.usage else 0.0   # an answer that could not be used was still paid for
         _ledger(model, e.usage, _TL.cost, False)
         raise RuntimeError(f"judge error: {e}") from None
-    cost = cc.price(model, u) or 0.0
+    cost = call_cost(model, u)
     _TL.cost = cost   # spent even if the answer is then rejected
     _ledger(model, u, cost, True)
     return (out, cost, u) if usage else (out, cost)
 
 
 _LEDGER_LOCK = threading.Lock()
+
+
+def call_cost(model, u):
+    """What a call cost: OpenRouter's own figure (usage.cost, what it charged, OpenRouter's fee included) when the
+    reply has one, else the token counts at the list prices in study_config.json."""
+    c = (u or {}).get("cost")
+    if isinstance(c, (int, float)) and not isinstance(c, bool):
+        return float(c)
+    return cc.price(model, u or {}) or 0.0
 
 
 def _ledger(model, u, cost, ok):
@@ -2394,9 +2410,12 @@ def human_time_panel():
     """The models asked for a human-time estimate. By default the main judge model alone (one estimate per task; the organiser,
     2026-11-27, for the pilot of the merged pipeline). With CCUSAGE_HUMAN_TIME_PANEL=1 also the models in
     judge.human_time_models, whose estimates are averaged with it (geometric mean); only those the key can call, so
-    with an OpenAI key the Claude models on that list are left out."""
+    with an OpenAI key the Claude models on that list are left out. With an OpenRouter key they are asked under
+    OpenRouter's names (judge_api.openrouter_id)."""
     extra = cc.CFG["judge"].get("human_time_models") if os.environ.get("CCUSAGE_HUMAN_TIME_PANEL") == "1" else None
     mine = judge_provider()
+    if mine == "openrouter":
+        extra = [judge_api.openrouter_id(m) for m in extra or [] if judge_api.provider_of_model(m) == "anthropic"]
     return list(dict.fromkeys([judge_model()] + [m for m in extra or [] if judge_api.provider_of_model(m) == mine]))
 
 
