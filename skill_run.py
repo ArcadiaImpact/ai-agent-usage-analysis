@@ -61,7 +61,10 @@ import sys
 import share_bundle
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BASE = os.environ.get("AI_LOG_RESEARCH_HOME") or os.path.expanduser("~/ai-log-research")
+# The same code runs as a Claude Code plugin and as a Codex skill (agent-logs-analysis-codex). Codex sets CODEX_THREAD_ID.
+CODEX = bool(os.environ.get("CODEX_THREAD_ID"))
+AGENT_NAME = "Codex" if CODEX else "Claude Code"
+BASE = os.environ.get("AI_LOG_RESEARCH_HOME") or os.path.expanduser("~/ai-log-research-codex" if CODEX else "~/ai-log-research")
 KEY_FILE = os.environ.get("AI_LOG_RESEARCH_KEY_FILE") or os.path.expanduser("~/.config/ai-log-research/judge-key")
 IDS_FILE = os.environ.get("AI_LOG_RESEARCH_IDS_FILE") or os.path.expanduser("~/.config/ai-log-research/share-ids.json")
 POINTER = os.path.join(BASE, "current.txt")
@@ -122,14 +125,18 @@ def load_kit(out, codex=True, tag=False):
     if tag:   # Claude Tag mode: read only the converted sessions, never this sandbox's own logs or Codex
         os.environ["CCUSAGE_TAG_DIR"] = os.path.join(out, "work", "tag_projects")
         codex = False
-    sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
-    if sid and not os.environ.get("CCUSAGE_SKIP_SESSION"):
-        os.environ["CCUSAGE_SKIP_SESSION"] = sid          # this session is the skill's own: left out of the data
+    if not os.environ.get("CCUSAGE_SKIP_SESSION"):   # this session is the skill's own: left out of the data
+        thread_id = os.environ.get("CODEX_THREAD_ID")
+        if codex and thread_id:   # under Codex: the thread, by the id codex_adapter gives it
+            import codex_adapter
+            os.environ["CCUSAGE_SKIP_SESSION"] = codex_adapter.session_id(thread_id)
+        elif os.environ.get("CLAUDE_CODE_SESSION_ID"):
+            os.environ["CCUSAGE_SKIP_SESSION"] = os.environ["CLAUDE_CODE_SESSION_ID"]
     if not tag and slack_threads(out):   # Slack threads with Claude collected by slack-collect: read like any other log
         os.environ["CCUSAGE_SLACK_DIR"] = os.path.join(out, "slack")
     else:
         os.environ.pop("CCUSAGE_SLACK_DIR", None)
-    codex_dir = os.path.expanduser("~/.codex/sessions")
+    codex_dir = os.path.join(os.path.expanduser(os.environ.get("CODEX_HOME") or "~/.codex"), "sessions")
     if codex and not os.environ.get("CCUSAGE_CODEX_DIR") and os.path.isdir(codex_dir):
         os.environ["CCUSAGE_CODEX_DIR"] = codex_dir
     sys.path.insert(0, HERE)
@@ -374,7 +381,7 @@ def estimate_message(est, last_day, slack_none=False, low_memory=False, tag=Fals
                     f"It is billed to {KEY_NAME}, and Arcadia Impact reimburses your organisation."))
     lines.append(f"It should take {span(est['minutes_low'], est['minutes_high'])}. It runs on its own: you don't need to "
                  "watch it, and you can do other things. Keep this machine on and awake until it finishes: plug in a laptop, "
-                 "don't close its lid or let it sleep, and keep this Claude Code window open. If you are connected to this "
+                 "don't close its lid or let it sleep, and keep this " + AGENT_NAME + " window open. If you are connected to this "
                  "machine over SSH, keep that connection open too. If it is interrupted, running it again picks up where "
                  "it stopped.")
     if low_memory:
