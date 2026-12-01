@@ -33,7 +33,7 @@ STARTERS = (("you", "You"), ("agent", "Your agents"), ("subagent", "Their sub-ag
 # ---------------------------------------------------------------- the numbers
 
 def P(ts):
-    return dt.datetime.fromisoformat(ts)
+    return dt.datetime.fromisoformat(ts.replace("Z", "+00:00"))   # Python before 3.11 does not read a trailing Z
 
 
 def done(r):
@@ -757,7 +757,7 @@ def kinds_table(f, titles=False, check=False):
     cols = list(zip(COPY["kinds_cols"], COPY["kinds_help"]))
     if check:   # the organiser's own copy also shows the two sides of the uplift ratio, to check it
         cols[4:4] = list(zip(COPY["kinds_check_cols"], COPY["kinds_check_help"]))
-    return (legend(INTERVENTIONS) + f'<div class="scroll"><table{" class=\"wraphead\"" if check else ""}><thead><tr>' + heads(cols)
+    return (legend(INTERVENTIONS) + '<div class="scroll"><table' + (' class="wraphead"' if check else "") + "><thead><tr>" + heads(cols)
             + "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>")
 
 
@@ -770,7 +770,7 @@ def rank_table(f):
     rows = []
     for i, t in enumerate(f["attention"]):
         name = UNCLASSIFIED if t["name"] == "No matching task" else t["name"]
-        rows.append(f'<tr{" class=\"more\" hidden" if i >= RANK_TOP else ""}><td>{E(name)}</td>'
+        rows.append("<tr" + (' class="more" hidden' if i >= RANK_TOP else "") + f'><td>{E(name)}</td>'
                     f'<td>{E("" if t["bucket"] == "None" else t["bucket"])}</td><td>{t["n"]:,}</td><td>{hrs(t["human_min"] / 60)}</td><td class="share">{bar(t["share"])}</td>'
                     + (f'<td>{per(t["human_min"], t["agent_hours"])}</td></tr>' if t["n"] >= MIN_TYPE else
                        f'<td data-tip="{E(COPY["rank_few"].format(min_type=MIN_TYPE))}"></td></tr>'))   # a ratio over one or two short tasks can be any size
