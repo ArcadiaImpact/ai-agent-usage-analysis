@@ -43,7 +43,7 @@ the chat anyway, the agent pipes it to key-save --pasted, since it is in the tra
 no judging: analyze sets CCUSAGE_REQUIRE_JUDGE_KEY, so pipeline.judge_key uses only the organisation's key saved
 with key-save. Judge calls are requests to the API of the company that issued the key: Anthropic's (Claude) for a key
 that starts with sk-ant-, OpenRouter's for one that starts with sk-or- (the same Claude models, sent on to Anthropic
-only), OpenAI's for any other key that starts with sk- (judge_api.py). key-save and key-check both say which, so the participant knows where their text goes.
+only; NOTICE is printed, no extra yes is asked), OpenAI's for any other key that starts with sk- (judge_api.py). key-save and key-check both say which, so the participant knows where their text goes.
 Standard library only.
 """
 import argparse
@@ -179,8 +179,11 @@ def use_key():
 
 
 COMPANY = {"anthropic": "Anthropic", "openai": "OpenAI", "openrouter": "OpenRouter"}   # whose API a key is for, as shown to the participant
-# Said after the company for an OpenRouter key: where OpenRouter sends the text (judge.openrouter_provider)
-ONWARD = {"openrouter": ", which passes it on to Anthropic only, with data retention off"}
+# Printed after an OpenRouter key is saved and after key-check: where the text goes on from OpenRouter, and that zero
+# data retention is not promised (the organiser's wording, 2026-12-01). Said once; the participant is not asked again.
+NOTICE = {"openrouter": "With an OpenRouter key, your logs go to OpenRouter, which passes conversations only to Anthropic, "
+                        "however OpenRouter cannot guarantee zero data retention this way: Anthropic may keep the text "
+                        "for a limited time under its standard API terms."}
 
 
 def key_company(key):
@@ -209,18 +212,22 @@ def key_save(args):
     else:
         key = getpass.getpass(f"Paste {KEY_NAME} (input is hidden), then press Enter: ").strip()
     which = key_company(key)
-    company, onward = COMPANY[which], ONWARD.get(which, "")
+    company, notice = COMPANY[which], NOTICE.get(which)
     os.makedirs(os.path.dirname(KEY_FILE), exist_ok=True)
     fd = os.open(KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as fh:
         fh.write(key + "\n")
     os.chmod(KEY_FILE, 0o600)
     if pasted:
-        print(f"key-save: saved, an API key from {company}. The text of the logs will be sent to {company}'s API{onward} to be "
+        print(f"key-save: saved, an API key from {company}. The text of the logs will be sent to {company}'s API to be "
               "labelled. The key is deleted when the analysis finishes.")
+        if notice:
+            print(f"key-save: {notice}")
         return
-    print(f"Saved: an API key from {company}. The text of your logs will be sent to {company}'s API{onward} to be labelled. "
-          "Go back to Claude Code and say you're done. The key is deleted when the analysis finishes.")
+    print(f"Saved: an API key from {company}. The text of your logs will be sent to {company}'s API to be labelled.")
+    if notice:
+        print(notice)
+    print("Go back to Claude Code and say you're done. The key is deleted when the analysis finishes.")
 
 
 def key_delete(args=None):
@@ -242,7 +249,9 @@ def key_check(args):
                          "mistyped, revoked or out of budget, or there is no network."
                          f"\n  Detail: {str(ex)[-300:]}")
     which = pl.judge_provider()
-    print(f"key-check: ok. The text of your logs will be sent to {COMPANY[which]}'s API{ONWARD.get(which, '')} (judge model {pl.judge_model()}).")
+    print(f"key-check: ok. The text of your logs will be sent to {COMPANY[which]}'s API (judge model {pl.judge_model()}).")
+    if NOTICE.get(which):
+        print(f"key-check: {NOTICE[which]}")
     print(f"key-check: ok. Judge calls will be billed to {KEY_NAME}, not to your plan (test call ${cost:.4f}).")
 
 
