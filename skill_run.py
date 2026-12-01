@@ -3,6 +3,8 @@
 is installed, on an API key we supply, with a summary for the participant and a folder of files they can share.
 
   python3 skill_run.py key-save      run by the participant in their OWN terminal: hidden prompt, saves the key (0600)
+                                     (--pasted: run by the agent when the key was pasted into the chat anyway; reads
+                                     it from standard input)
   python3 skill_run.py key-check     one tiny judge call on the saved key
   python3 skill_run.py estimate      extract + fulltext (no judge calls); prints the size and the expected cost
                                      (--days N: a cheap test run on the last N days only)
@@ -36,10 +38,11 @@ That folder holds two things (2026-11-27): the zip to upload, and all_outputs/ w
                         the only files meant to leave the machine (the zip is a copy of this folder)
     slack/              the Slack threads with Claude that slack-collect copied, as message text. Not in the zip
 
-The key is never read from the chat or the command line. No key, no judging: analyze sets CCUSAGE_REQUIRE_JUDGE_KEY,
-so pipeline.judge_key uses only the organisation's key saved with key-save. Judge calls are requests to the API of the
-company that issued the key: Anthropic's (Claude) for a key that starts with sk-ant-, OpenAI's for any other key that
-starts with sk- (judge_api.py). key-save and key-check both say which, so the participant knows where their text goes.
+The key is never read from the command line. The participant saves it in their own terminal; if they paste it into
+the chat anyway, the agent pipes it to key-save --pasted, since it is in the transcript already (2026-12-01). No key,
+no judging: analyze sets CCUSAGE_REQUIRE_JUDGE_KEY, so pipeline.judge_key uses only the organisation's key saved
+with key-save. Judge calls are requests to the API of the company that issued the key: Anthropic's (Claude) for a key
+that starts with sk-ant-, OpenAI's for any other key that starts with sk- (judge_api.py). key-save and key-check both say which, so the participant knows where their text goes.
 Standard library only.
 """
 import argparse
@@ -191,16 +194,24 @@ def key_company(key):
 
 
 def key_save(args):
-    if not sys.stdin.isatty():
+    pasted = getattr(args, "pasted", False)
+    if pasted:   # the participant pasted the key into the chat anyway: the agent pipes it in (2026-12-01)
+        key = sys.stdin.readline().strip()
+    elif not sys.stdin.isatty():
         raise SystemExit("key-save must be run by you in your own terminal, so the key is typed hidden and never "
                          "appears in a chat or a transcript.")
-    key = getpass.getpass(f"Paste {KEY_NAME} (input is hidden), then press Enter: ").strip()
+    else:
+        key = getpass.getpass(f"Paste {KEY_NAME} (input is hidden), then press Enter: ").strip()
     company = COMPANY[key_company(key)]
     os.makedirs(os.path.dirname(KEY_FILE), exist_ok=True)
     fd = os.open(KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as fh:
         fh.write(key + "\n")
     os.chmod(KEY_FILE, 0o600)
+    if pasted:
+        print(f"key-save: saved, an API key from {company}. The text of the logs will be sent to {company}'s API to be "
+              "labelled. The key is deleted when the analysis finishes.")
+        return
     print(f"Saved: an API key from {company}. The text of your logs will be sent to {company}'s API to be labelled. "
           "Go back to Claude Code and say you're done. The key is deleted when the analysis finishes.")
 
@@ -1237,6 +1248,9 @@ def main(argv=None):
             p.add_argument("--claude", help="Claude's Slack user id in this workspace: keep only threads it is in")
             p.add_argument("--transcript", help="test only: read this transcript instead of the current session's")
             p.add_argument("--days", type=int, help="test only: the same number of days as `estimate --days`")
+        if name == "key-save":
+            p.add_argument("--pasted", action="store_true", help="for the agent only, when the participant pasted the key "
+                           "into the chat: read it from standard input")
         if name == "report":
             p.add_argument("--open", action="store_true", help="also open report.html in the default browser")
         if name == "estimate":

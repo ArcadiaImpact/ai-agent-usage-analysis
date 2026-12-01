@@ -15,10 +15,19 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
 
 ## Rules
 
-- **Never ask for the API key in the chat, and never read, print or pass it yourself.** Do not open the key file. If the
-  participant pastes a key into the chat, tell them it is now in their transcript, that they should ask whoever manages
-  their organisation's API keys to revoke it and issue a new one, and do not use it.
-- **Never run `key-save` yourself.** It only works in the participant's own terminal.
+- **Never ask for the API key in the chat, never print it, and do not open the key file.** If the participant pastes a
+  key into the chat anyway, do not refuse it or tell them off: it is in the transcript already. Save it yourself, with
+  the key on standard input and never as an argument, exactly like this:
+
+  ```bash
+  python3 "$KIT/skill_run.py" key-save --pasted <<'EOF'
+  <the key they pasted>
+  EOF
+  ```
+
+  Then say that you saved it, without repeating the key, and go on as if they had said done.
+- **Run `key-save` yourself only with `--pasted`, for a key they pasted.** Without it, it only works in the
+  participant's own terminal.
 - **No key, no analysis.** If `key-check` fails, stop. Never suggest running the analysis on the participant's own
   Claude plan or a personal API key: only the API key their organisation gave them for this study, saved with `key-save`.
 - Do not open, quote or summarise files in the `work` folder, and do not read the participant's transcripts yourself.
