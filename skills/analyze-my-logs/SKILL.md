@@ -41,30 +41,20 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
 
    Setting this up takes around 5 minutes of your time. After that, the analysis runs on its own.
 
-   This skill analyses your last 30 days of Claude Code and Codex logs on this machine and gives you a short report
-   with the results. Taking part is voluntary.
+   This skill analyses your last 30 days of Claude Code and Codex logs on this machine and gives you a short report with the results. Taking part is voluntary.
 
    **How it works:**
 
    - **Your logs stay on this machine.** Raw logs never reach the Arcadia Impact Alignment Team.
-   - **API cost.** To label your work, the text of your logs (and of your Slack threads, if included) is sent to
-     the API of the company that issued the API key your organisation gave you for this study: Anthropic's for an
-     Anthropic key, OpenAI's for an OpenAI key. Text that looks like a password or API key is removed first.
-     Arcadia Impact reimburses your organisation.
-   - **Slack, if you agree.** The threads you started with @Claude in the last 30 days, in public and private
-     channels, are analysed like your logs, and their results are marked as Slack threads. Messages other people
-     wrote are redacted, and direct messages are never read. The messages stay on your machine. Reading in Slack
-     messages has to use your currently active Claude plan, but analysing them is done using the API key your
-     organisation gave you for this study.
+   - **API cost.** To label your work, the text of your logs (and of your Slack threads, if included) is sent to the API of the company that issued the API key your organisation gave you for this study: Anthropic's for an Anthropic key, OpenAI's for an OpenAI key. Text that looks like a password or API key is removed first. Arcadia Impact reimburses your organisation.
+   - **Slack, if you agree.** The threads you started with @Claude in the last 30 days, in public and private channels, are analysed like your logs, and their results are marked as Slack threads. Messages other people wrote are redacted, and direct messages are never read. The messages stay on your machine. Reading in Slack messages has to use your currently active Claude plan, but analysing them is done using the API key your organisation gave you for this study.
 
    **Outputs:**
 
    - **Your report.** A short report for you to read. It stays on your machine.
-   - **You decide what to share.** Your usage analysis (numbers, times and fixed labels) goes in one zip file you can
-     check first. Nothing reaches the Arcadia Impact Alignment Team unless you upload it.
+   - **You decide what to share.** Your usage analysis (numbers, times and fixed labels) goes in one zip file you can check first. Nothing reaches the Arcadia Impact Alignment Team unless you upload it.
 
-   First question: should I include the Slack threads you started with Claude? Please answer yes or no. If you would
-   rather not take part, say so and I will stop.
+   First question: should I include the Slack threads you started with Claude? Please answer yes or no. If you would rather not take part, say so and I will stop.
    ````
 
    Wait for their answer. If they do not want to take part, stop. If they clearly say yes to Slack, go to step 2.
@@ -109,9 +99,7 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
    exactly in the same way. Do not show the fence itself.
 
    ````markdown
-   The analysis is running. You can leave it and come back later: you don't need to watch it. Keep this machine on
-   and awake, with this window open, until it finishes. If you are connected to this machine over SSH, keep that
-   connection open too. If it is interrupted, running it again picks up where it stopped.
+   The analysis is running. You can leave it and come back later: you don't need to watch it. Keep this machine on and awake, with this window open, until it finishes. If you are connected to this machine over SSH, keep that connection open too. If it is interrupted, running it again picks up where it stopped.
    ````
 
    If it ends with INCOMPLETE, run it once more; it retries only what failed. If it is still incomplete, stop and show the message. If the message says a step
