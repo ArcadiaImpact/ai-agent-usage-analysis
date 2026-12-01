@@ -931,7 +931,7 @@ COPY = dict(
     kinds_check_cols=("Judge's estimate", "Your time"),   # only on an organiser's own copy (page(titles=True))
     kinds_check_help=("Check column, not in a participant's report. How long the judge model estimated the work would take a person without AI: summed over the row's completed tasks, the top of the uplift ratio. For a single task, that task's estimate.",
                       "Check column, not in a participant's report. Your estimated active time on the same completed tasks, the bottom of the uplift ratio. For a single task, your time on that task."),
-    stages=dict(Decide="choosing what to research", Design="planning experiments and methods", Build="writing code and tools",
+    stages=dict(Decide="getting oriented, and choosing what to start, continue or stop", Design="planning experiments and methods", Build="writing code and tools",
                 Run="running experiments", Analyze="making sense of results", Communicate="writing up and sharing", **{"None": ""}),
     touch_h="Where your attention goes",
     touch_lead="Across all your logged tasks, you spent an estimated {touch_all} minutes working on them for every hour of agent active time.",
