@@ -2,7 +2,8 @@
 
 Epoch AI, "Toward an O*NET for AI R&D" (https://epoch.ai/gradient-updates/toward-an-onet-for-ai-rnd): six categories,
 eighteen sub-categories, 62 tasks. Every bucket, sub-category, Inputs/Outputs line, task and example is Epoch's own
-wording, as in `archive/retired-taxonomy-arms/taxonomy_onet.md`, except where we added to it (2026-11-20, see below);
+wording, as in `archive/retired-taxonomy-arms/taxonomy_onet.md`, except where we added to it (2026-11-20 and 2026-12-01,
+see below);
 nothing of Epoch's was removed. Task codes match the ones OpenAI uses in
 "Research acceleration: The jagged frontier" (18 Nov 2026).
 
@@ -22,6 +23,11 @@ Our extension (decided 2026-11-19, see DECISIONS.md), placed where the research 
 Added to Epoch's text (2026-11-20; their wording kept, ours appended): 2.1.2 (environments or scenarios), 5.1.1
 (checking evals, harnesses and judges; checking results against their sources), the Outputs lines of 6 and 6.1
 (figures). Section 0 is ours. The working copy with the reasons is judges/merge/2_task_labels.draft.md.
+
+Added to Epoch's text (2026-12-01; their wording kept, ours appended): 2.2.4 and 3.1.6 say that evaluation there means
+evaluating AI models and agents. Rubrics, LLM-judge prompts and code that use an LLM to measure or label other things
+(documents, logs, survey answers, how people use AI tools) go to the design of the study they serve (2.1) or to research
+tooling (3.1.7). The task judge had filed building this kit's own judges under 2.2.4 and 3.1.6.
 
 O*NET-comparable figures leave the extension codes out. The judges see everything from the first category heading down
 (this header is not shown to them) and do not see which tasks are the extension.
@@ -106,7 +112,7 @@ Outputs: a written specification for that subsystem with reasoning and analysis
 
 **2.2.3 Write the training algorithm specification.** Write the training algorithm specification (optimizer, loss formulation, training schedule). Example: writing the spec for the next post-training recipe: GRPO with specified KL coefficient, advantage scaling, entropy bonus, training schedule, and off-policy data handling.
 
-**2.2.4 Write the reward and evaluation specification.** Write the reward and evaluation specification (reward functions, eval protocols, grading rubrics). Example: writing the spec for a code-RL reward: pass rate on a held-out test set weighted by problem difficulty, anti-reward-hacking penalties for trivially-passing solutions, and a LLM-as-judge rubric for code quality.
+**2.2.4 Write the reward and evaluation specification.** Write the reward and evaluation specification (reward functions, eval protocols, grading rubrics). Evaluation here means evaluating AI models and agents: the rubrics score a model's or agent's outputs. Rubrics and LLM-judge prompts that measure or label something else, such as documents, survey answers or how people use AI tools, belong to the design of the study they serve (2.1). Example: writing the spec for a code-RL reward: pass rate on a held-out test set weighted by problem difficulty, anti-reward-hacking penalties for trivially-passing solutions, and a LLM-as-judge rubric for code quality.
 
 **2.2.5 Write the model behavior specification.** Write the model behavior specification (system prompt, character guidelines, model spec). Example: writing the model spec for the next release, or for an internal R&D agent.
 
@@ -136,7 +142,7 @@ Outputs: a working codebase, library, or extension
 
 **3.1.5 Write code for kernels and compiler passes.** Write code for kernels and compiler passes (CUDA/Triton/TPU kernels, compiler infra). Example: writing a fused MLA kernel in Triton that combines latent projection, RoPE application, and softmax into a single GPU pass.
 
-**3.1.6 Write code to implement eval, RL, and agent environments.** Write code to implement eval, RL, and agent environments (benchmark harnesses, RL environments, agent sandboxes). Example: building a sandbox environment for agent code execution with Docker isolation, tool-call routing, and reward computed from hidden unit tests.
+**3.1.6 Write code to implement eval, RL, and agent environments.** Write code to implement eval, RL, and agent environments (benchmark harnesses, RL environments, agent sandboxes). These environments run AI models or agents and score them. Code that uses an LLM to score or label other things, such as documents, logs, survey answers or how people use AI tools, is research tooling (3.1.7). Example: building a sandbox environment for agent code execution with Docker isolation, tool-call routing, and reward computed from hidden unit tests.
 
 **3.1.7 Write code to implement research and developer tooling.** Write code to implement research and developer tooling (dashboards, debuggers, experiment trackers). Example: building an experiment management dashboard that lets researchers compare loss curves, eval scores, and configs across hundreds of runs (like an internal WandB).
 
