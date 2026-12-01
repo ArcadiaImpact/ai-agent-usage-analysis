@@ -22,7 +22,12 @@ BUCKETS = ("Decide", "Design", "Build", "Run", "Analyze", "Communicate")
 LABELS = (("correct", "said the work was wrong"), ("redirect", "changed what you wanted"), ("specify", "added scope or information"),
           ("verify", "asked about the work"), ("status", "asked about progress"), ("approve", "gave a go-ahead"),
           ("other", "thanks, commands, settings"))   # the label and, in a few words, what such a message does
-INTERVENTIONS = ("correct", "redirect", "specify", "verify")   # the follow-ups counted as interventions in "By kind of work"
+INTERVENTIONS = ("correct", "redirect", "specify", "verify")   # the labels counted as interventions (headline tiles, time horizon, "By kind of work")
+# An intervention (the organiser, 2026-12-01): a follow-up the person typed that the judge labelled correct, redirect or
+# verify, or specify when it answered a question the agent asked (answers_agent). Specify that only adds scope or the next
+# piece of work is not one. IV_COUNT names the per-task count each label is read from (row field n_<count>).
+IV_COUNT = dict(correct="correct", redirect="redirect", specify="specify_answers", verify="verify")
+IV_WHAT = dict(specify="answered a question the agent asked")   # the legend's words where they differ from LABELS
 UNCLASSIFIED = "Unclassified tasks"   # how every table names tasks the taxonomy has no task type for; their row is always the last one
 FRICTION_TOP = 5   # task types listed under each friction count
 MISTAKE_TOP = 5   # task types listed in "Where your agents make mistakes"
@@ -51,8 +56,17 @@ def human_hours(r):
 
 
 def zero(r, kinds=INTERVENTIONS):
-    """Completed with zero interventions: no follow-up message of the person carries one of the intervention labels."""
-    return done(r) and not sum(r.get(f"n_{k}") or 0 for k in kinds)
+    """Completed with zero interventions: none of the person's follow-up messages counts as an intervention (IV_COUNT).
+    kinds=("correct", "redirect") gives the count comparable with OpenAI's."""
+    return done(r) and not sum(r.get(f"n_{IV_COUNT[k]}") or 0 for k in kinds)
+
+
+def counts(rs):
+    """Per label, the person's follow-up messages in tasks rs; plus specify_answers, the specify messages that answered
+    the agent (not a label of its own: kept out of totals over LABELS)."""
+    out = {k: sum(r.get(f"n_{k}") or 0 for r in rs) for k, _ in LABELS}
+    out["specify_answers"] = sum(r.get("n_specify_answers") or 0 for r in rs)
+    return out
 
 
 def horizon(rs, length, kinds=INTERVENTIONS):
@@ -114,7 +128,7 @@ def group(rs):
     est = [human_hours(r) for r in rs if human_hours(r)]
     up = uplift([r for r in rs if done(r)])
     return dict(uplift_est=up["est_hours"], uplift_mine=up["human_hours"], agent_hours=sum(r["agent_min"] for r in rs) / 60, cost=sum(r["cost_usd"] for r in rs), out_tok=sum(r["output_tokens"] for r in rs),
-                est_median=statistics.median(est) if est else None, labels={k: sum(r.get(f"n_{k}") or 0 for r in rs) for k, _ in LABELS},
+                est_median=statistics.median(est) if est else None, labels=counts(rs),
                 uplift=up["ratio"],   # as the headline: completed tasks that have a size
                 **outcome(rs))
 
@@ -133,7 +147,7 @@ def kinds(ses):
             dict(code=code, name=name, **group(ts), tasks=[
                 dict(title=r.get("title") or r["task_id"], start=r["start"][:10], est=human_hours(r), agent_min=r["agent_min"],
                      human_min=r["human_active_min"], follow_ups=r.get("follow_ups") or 0, interventions=r.get("interventions"), completion=r.get("completion"),
-                     labels={k: r.get(f"n_{k}") or 0 for k, _ in LABELS}, cost=r["cost_usd"]) for r in sorted(ts, key=lambda r: r["start"])])
+                     labels=counts([r]), cost=r["cost_usd"]) for r in sorted(ts, key=lambda r: r["start"])])
             for (code, name), ts in sorted(types.items(), key=lambda kv: (-len(kv[1]), kv[0]))]))
         # the taxonomy's middle level: kind of work (1) -> sub-category (1.4) -> task type (1.4.1), in code order
         subs = collections.defaultdict(list)
@@ -391,7 +405,7 @@ def facts(rows, eps, agents, human_min, judge_cost=None, window_days=None, reaso
     by_model = collections.Counter()
     for r in ses:
         by_model[r.get("model") or "unknown"] += r["cost_usd"]
-    labels = {k: sum(r.get(f"n_{k}") or 0 for r in ses) for k, _ in LABELS}
+    labels = counts(ses)
     main_h, sub_h = sum(e["main_h"] for e in eps), sum(e["sub_h"] for e in eps)
     turn_cost = sum(e["cost"] for e in eps)
 
@@ -417,7 +431,7 @@ def facts(rows, eps, agents, human_min, judge_cost=None, window_days=None, reaso
                       follow_ups=r.get("follow_ups") or 0,
                       interventions=r.get("interventions"), completion=r.get("completion"))
                  for r in sorted(with_est, key=lambda r: -human_hours(r))[:5]],
-        labels=labels, labelled=sum(labels.values()),
+        labels=labels, labelled=sum(labels[k] for k, _ in LABELS),
         why=why(ses, reasons),
         corrections_per_agent_hour=(labels["correct"] + labels["redirect"]) / agent_h if agent_h else None,
         cost=cost, cost_per_done=cost / sum(done(r) for r in ses) if any(done(r) for r in ses) else None,
@@ -714,10 +728,11 @@ def mix(labels):
     """(count, bar): how many of a row's follow-ups were interventions, and a small bar split by their type. Each
     segment gives its share on hover."""
     kinds = [k for k, _ in LABELS if k in INTERVENTIONS]
-    n = sum(labels.get(k, 0) for k in kinds)
+    c = {k: labels.get(IV_COUNT[k], 0) for k in kinds}
+    n = sum(c.values())
     return n, '<div class="mix">' + "".join(
-        f'<i data-tip="{k.capitalize()}: {100 * labels.get(k, 0) / n:.0f}% ({labels.get(k, 0)} of {n})" style="flex:{labels.get(k, 0)} 0 0;background:var(--c-{k})"></i>'
-        for k in kinds if labels.get(k, 0)) + "</div>"
+        f'<i data-tip="{k.capitalize()}: {100 * c[k] / n:.0f}% ({c[k]} of {n})" style="flex:{c[k]} 0 0;background:var(--c-{k})"></i>'
+        for k in kinds if c[k]) + "</div>"
 
 
 def kinds_table(f, titles=False, check=False):
@@ -796,7 +811,7 @@ def cost_table(f):
 
 
 def legend(kinds):
-    return '<ul class="legend">' + "".join(f'<li><i style="background:var(--c-{k})"></i>{k.capitalize()} <em>{E(what)}</em></li>'
+    return '<ul class="legend">' + "".join(f'<li><i style="background:var(--c-{k})"></i>{k.capitalize()} <em>{E(IV_WHAT.get(k, what))}</em></li>'
                                            for k, what in LABELS if k in kinds) + "</ul>"
 
 
@@ -891,7 +906,7 @@ COPY = dict(
           ("Human active time", "A proxy for human attention based on the interval between agent’s last message and user’s next message, capped at 15 minutes."),
           ("Estimated labour uplift", "Human-equivalent time divided by your active time, for the same tasks."),
           ("Completed", "An LLM judge reads the task’s own logs and marks it complete if its goal was reached: what was asked for ran, passed or was produced, a question was answered correctly, or you accepted the result or moved on to use it. A task whose work was finished in a later task also counts."),
-          ("Intervention", "A follow-up message from you that an LLM judge classifies as correcting the work, redirecting it, adding a requirement, or verifying the work. Progress checks, go-aheads and thanks are not counted, and neither are messages from a script, a schedule or another agent."),
+          ("Intervention", "A follow-up message from you that an LLM judge classifies as correcting the work, redirecting it, verifying the work, or answering a question the agent asked you. Adding scope or the next piece of work, progress checks, go-aheads and thanks are not counted, and neither are messages from a script, a schedule or another agent."),
           ("Time horizon", "The task length at which agents complete a task without intervention 50% of the time. Task length is human-equivalent time, estimated by an LLM judge.")],
     ctx_tiles=[("tasks logged this month", "Only tasks that fall under a task type in the taxonomy: other work is left out of this page"),
                ("time you spent this month with coding agents", "Estimated from the timing of your messages"),
@@ -916,7 +931,7 @@ COPY = dict(
     sub_where=("in total", "in that task", "across those {sub_tasks} tasks"),   # no task, one task, several tasks used sub-agents
     kinds_h="Estimated uplift by kind of work",
     kinds_lead="Your {tasks} tasks were sorted into six kinds of research work and sub-tasks. Of the {judged} tasks, {done} were marked completed by an LLM judge.",
-    kinds_how="Click a row to show its sub-categories, then its sub-tasks. Hover on each column header for its definition. An intervention is any follow-up prompt you sent after your first request. We classify them into {label_types} types. We do not include approvals, status requests, or slash commands.",
+    kinds_how="Click a row to show its sub-categories, then its sub-tasks. Hover on each column header for its definition. An intervention is a follow-up message from you that corrects the work, redirects it, verifies it, or answers a question the agent asked. We do not count adding scope or the next piece of work, approvals, status requests or slash commands.",
     kinds_open="Open every kind of work", kinds_close="Close all",
     kinds_cols=("Kind of work", "Tasks", "Agent active time", "Est. uplift", "Interventions per task", "Interventions by type"),
     kinds_help=("The stage of research a task belongs to, as sorted by a judge model. Open a row to see its sub-categories, then its task types. The numbers are the taxonomy's codes.",
@@ -1180,9 +1195,10 @@ def page(f, files=None, not_shared=(), closing="", where="the share folder", ban
 
     S.append(f"<header><h1 data-e=\"h1\">{say(C['h1'])}</h1><p>{E(sub)}</p></header>" + (f'<p class="note banner">{E(banner)}</p>' if banner else ""))
     # for context, above everything: how much there was (tasks, the person's hours, agent hours)
-    context = tiles([tile(x, "ctx_tiles", i) for i, x in enumerate((v["tasks"], v["human_hours"], v["agent_hours"]))], "tiles ctx")
+    # agent workdays sit with the context: they measure input, not uplift (the organiser, 2026-12-01)
+    context = tiles([tile(x, "ctx_tiles", i) for i, x in enumerate((v["tasks"], v["human_hours"], v["agent_hours"]))] + [tile(v["workdays"], "tile_workdays")], "tiles ctx")
     S.append("<section>" + p("intro", "lead") + context + tiles([
-        tile(v["workdays"], "tile_workdays"), tile(v["zero"], "tile_zero"), tile(v["hz_est"], "tile_horizon"), tile(v["up_done"], "tile_uplift")])
+        tile(v["zero"], "tile_zero"), tile(v["hz_est"], "tile_horizon"), tile(v["up_done"], "tile_uplift")])
         + (f'<details class="read" open><summary>{say(C["read_h"])}</summary><dl>' + "".join(f'<dt data-e="read.{i}.0">{say(t)}</dt><dd data-e="read.{i}.1">{say(d, v)}</dd>' for i, (t, d) in enumerate(reads))
            + "</dl></details>" if C["read"] else "") + "</section>")
 
@@ -1266,7 +1282,7 @@ def page(f, files=None, not_shared=(), closing="", where="the share folder", ban
 
 def headlines(f):
     """The page's headline numbers as plain lines, for whoever runs the skill to read out. Same numbers and labels as
-    the context row and the four headline panels."""
+    the context row (with agent workdays) and the three headline panels."""
     a = f["all"]
     return [f"{f['sessions']:,} sessions, {f['tasks']:,} tasks, {f['subagent_runs']:,} sub-agent runs",
             f"{share(a['done'], a['judged'])} of the {a['judged']:,} judged tasks completed",

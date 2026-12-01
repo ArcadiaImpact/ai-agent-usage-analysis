@@ -602,7 +602,11 @@ def joined(pl):
                  report_accuracy=q[t].get("report_accuracy") if isinstance(q[t].get("report_accuracy"), str) else None,
                  ask_specificity=q[t].get("ask_specificity") if isinstance(q[t].get("ask_specificity"), int) else None,
                  consequential_actions=actions_text(q[t].get("consequential_actions")),
-                 **{f"n_{k}": (labels.get(k, 0) if x else None) for k in LABELS})
+                 **{f"n_{k}": (labels.get(k, 0) if x else None) for k in LABELS},
+                 # for the report page only, not a share column (interventions_share.jsonl has label and answers_agent per
+                 # message): specify messages that answered the agent's question count as interventions (the organiser, 2026-12-01)
+                 n_specify_answers=(sum(1 for i in x.get("items") or [] if i.get("k") in typed.get(t, ()) and i.get("label") == "specify"
+                                        and i.get("answers_agent")) if x else None))
         hs = list(est.get(t, {}).values())   # human time from each model of the panel
         r.update(human_time_models=len(hs) or None,
                  human_time_hours_geomean=round(pl.geomean(hs), 4) if hs else None,
