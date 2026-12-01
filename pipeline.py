@@ -974,6 +974,29 @@ def plan_chunks(se, tx):
     return plans
 
 
+def check_answer(item, props, what):
+    """Raise (so the call is retried) when an answer holds a value its schema does not allow: a value off an enum list, a
+    yes/no that is not true or false, or a list item off its list. The schema is not enforced in "tool" answer mode, and
+    such values stopped exports at the privacy check (2026-11-27, 2026-11-30). An empty string where a list belongs is
+    taken as an empty list (stage 2 writes '' for no artefacts now and then). The one-question judges check their
+    answers in parse_answer."""
+    for k, p in props.items():
+        if "enum" not in p and p.get("type") != "boolean" and "enum" not in (p.get("items") or {}):
+            continue
+        if k not in item:
+            raise RuntimeError(f"{what}: no {k}")
+        v = item[k]
+        if p.get("type") == "array":
+            if v in ("", None):
+                item[k] = v = []
+            if not isinstance(v, list) or any(x not in p["items"]["enum"] for x in v):
+                raise RuntimeError(f"{what}: {k} {str(v)[:60]!r} not allowed")
+        elif p.get("type") == "boolean" and not isinstance(v, bool):
+            raise RuntimeError(f"{what}: {k} {str(v)[:60]!r} is not true or false")
+        elif "enum" in p and v not in p["enum"]:
+            raise RuntimeError(f"{what}: {k} {str(v)[:60]!r} not allowed")
+
+
 def fix_tasks(tasks, n, subagent=False, first_part=True):
     """Tasks as a contiguous cover of turns 1..n, starting at 1 (the judge may leave gaps or repeat a start), with the
     label rules the prompt states: continues_previous only on the first task, never together with new_ask; a
@@ -1060,6 +1083,8 @@ def judge_units(units, out_path, subagent, context_of, label):
                 tasks = fix_tasks(out["tasks"], len(chunk), subagent, key.endswith(":0"))
                 if not tasks:
                     raise RuntimeError("empty task list")
+                for t in tasks:
+                    check_answer(t, schema["properties"]["tasks"]["items"]["properties"], f"task judge on {key}")
                 return tasks, cost, u
             try:
                 tasks, cost, u = with_retries(once, f"task judge on {key}", f"tasks:{key}|{sig(key)}")
@@ -1595,6 +1620,8 @@ def step_lasting():
             got = {v["task_id"]: v for v in out["verdicts"]}
             if sorted(got) != sorted(t["task_id"] for t in b):
                 raise RuntimeError(f"verdicts for {sorted(got)}, expected {sorted(t['task_id'] for t in b)}")
+            for t, v in got.items():
+                check_answer(v, LASTING1_SCHEMA["properties"]["verdicts"]["items"]["properties"], f"lasting stage 1 {t}")
             return got, cost
         try:
             got, cost = with_retries(once, f"lasting stage 1 {key}", f"lasting1:{key}|{sig}")
@@ -1671,8 +1698,12 @@ def step_lasting():
           f"{len(todo2)} to judge", flush=True)
 
     def one2(t):
+        def once():
+            out, cost = judge_call(system2, LASTING2_SCHEMA, p2[t], timeout=900)
+            check_answer(out, LASTING2_SCHEMA["properties"], f"lasting stage 2 {t}")
+            return out, cost
         try:
-            out, cost = with_retries(lambda: judge_call(system2, LASTING2_SCHEMA, p2[t], timeout=900), f"lasting stage 2 {t}",
+            out, cost = with_retries(once, f"lasting stage 2 {t}",
                                      f"lasting2:{t}|{sig2[t]}")
         except GaveUp as ex:   # stage 1's verdict stands
             print(f"lasting stage 2: {ex}", flush=True)
