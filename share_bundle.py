@@ -27,6 +27,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import sys
 import time
 
@@ -286,7 +287,7 @@ KINDS, PARENTS = ("subagent", "workflow", "codex_exec", "guardian"), ("main", "a
 MANIFEST = OBJ(
     share_schema=NUM, tables=MAP(WORDS(*TABLES, "tasks"), NUM), utc_offset_minutes=NUM, platform=ONE_OF(PLATFORMS),
     python=r"\d{1,2}\.\d{1,3}\.\d{1,3}", extracted_at=TS,
-    code_sha256=MAP(VOCAB, r"[0-9a-f]{16}"), prompts_sha256=MAP(r"[A-Za-z0-9_.\-/]{1,60}", r"[0-9a-f]{16}"),
+    skill_commit=r"[0-9a-f]{12}|unknown", code_sha256=MAP(VOCAB, r"[0-9a-f]{16}"), prompts_sha256=MAP(r"[A-Za-z0-9_.\-/]{1,60}", r"[0-9a-f]{16}"),
     has_detail=BOOL, has_span_split=BOOL, tools_other_names=NUM, mcp_other_servers=NUM, mcp_tools_unnamed=NUM, bash_other_names=NUM, models_other=NUM,
     sessions=NUM, kit_sessions_excluded=NUM, sessions_without_person_prompt=NUM, legacy_episodes=BOOL,
     turns_by_initiator=MAP(INITIATOR, NUM), runs_by_kind=MAP(WORDS(*KINDS), NUM), runs_by_parent=MAP(WORDS(*PARENTS), NUM),
@@ -564,6 +565,7 @@ def build(cc, pl, I, run_id, rows):
         share_schema=7, tables={name: len(v) for name, v in t.items()},
         utc_offset_minutes=-(time.altzone if time.localtime().tm_isdst > 0 else time.timezone) // 60,
         platform=closed(PLATFORMS)(sys.platform), python=".".join(map(str, sys.version_info[:3])), extracted_at=meta.get("extracted_at"),
+        skill_commit=skill_commit(cc.HERE),
         code_sha256={f: sha(os.path.join(cc.HERE, f)) for f in ("ccusage.py", "pipeline.py", "skill_run.py", "share_bundle.py",
                                                                  "codex_adapter.py", "taxonomy_onet_ext.md")
                      if os.path.exists(os.path.join(cc.HERE, f))},
@@ -589,6 +591,33 @@ def build(cc, pl, I, run_id, rows):
 
 def sha(path):
     return hashlib.sha256(open(path, "rb").read()).hexdigest()[:16]
+
+
+def skill_commit(here):
+    """The commit of the skill that ran, 12 characters, or 'unknown': which version of the code made this export.
+    For an installed plugin, the commit Claude Code recorded when it installed or last updated it; for a git checkout
+    of the code (a developer's copy, or a clone used with Codex), the commit checked out. A folder inside some other
+    repository is not a checkout of the skill, so git is asked only when the folder is the repository's top."""
+    here = os.path.realpath(here)
+    try:
+        base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+        installed = json.load(open(os.path.join(base, "plugins", "installed_plugins.json"))).get("plugins") or {}
+        for entries in installed.values():
+            for e in entries if isinstance(entries, list) else [entries]:
+                c = str(e.get("gitCommitSha") or "")
+                if os.path.realpath(e.get("installPath") or "") == here and re.fullmatch(r"[0-9a-f]{12,40}", c):
+                    return c[:12]
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        git = lambda *a: subprocess.run(["git", "-C", here, *a], capture_output=True, text=True, timeout=10).stdout.strip()   # noqa: E731
+        if os.path.realpath(git("rev-parse", "--show-toplevel") or "/nonexistent") == here:
+            c = git("rev-parse", "HEAD")
+            if re.fullmatch(r"[0-9a-f]{40}", c):
+                return c[:12]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "unknown"
 
 
 def problems(tables, manifest):
