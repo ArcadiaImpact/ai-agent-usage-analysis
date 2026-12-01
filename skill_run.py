@@ -66,7 +66,13 @@ KEY_FILE = os.environ.get("AI_LOG_RESEARCH_KEY_FILE") or os.path.expanduser("~/.
 IDS_FILE = os.environ.get("AI_LOG_RESEARCH_IDS_FILE") or os.path.expanduser("~/.config/ai-log-research/share-ids.json")
 POINTER = os.path.join(BASE, "current.txt")
 USD_PER_MCHAR, USD_PER_SUB_MB, USD_PER_TASK, TASKS_PER_TURN = 4.2, 0.30, 0.45, 0.6   # see estimate(); measured with Opus 5.5
-SONNET_FACTOR = 0.5   # Sonnet 5.5, the default judge since 2026-11-27, costs about half as much (JUDGE_COSTS.md test 4)
+
+
+def judge_factors(model):
+    """(cost, time) of the estimate for this judge model, against the rates above: the cost rates were measured with Opus
+    5.5, the time rates on Sonnet 5.5 runs. In JUDGE_COSTS.md test 4 Sonnet cost about half of Opus and Opus took about
+    1.15 times as long; gpt-6.2-sol has Sonnet's list prices. The judge has been Opus 5.5 again since 2026-12-01."""
+    return (1.0, 1.15) if "opus" in (model or "").lower() else (0.5, 1.0)
 # judging time per million transcript characters with 4 calls in parallel: about 1.5–2 min on a light month (2026-11-27,
 # 4.3 M characters in 8.4 min), up to about 5 min on a heavy one with many sub-agent runs (test 4, scaled from 10 calls)
 MIN_PER_MCHAR, MIN_FLOOR = (1.5, 5.0), 2
@@ -282,9 +288,10 @@ def estimate(args):
     mb = chars / 1e6
     # JUDGE_COSTS.md (2026-11-24): task judge $4.2 per million characters; sub-agent runs $0.30 per MB of their logs;
     # questions and lasting about $0.45 per task, at roughly 0.6 tasks per turn. Rough: shown as a range.
-    usd = SONNET_FACTOR * (USD_PER_MCHAR * mb + USD_PER_SUB_MB * sub_mb + USD_PER_TASK * TASKS_PER_TURN * len(eps))
+    cost_f, time_f = judge_factors(pl.judge_model())
+    usd = cost_f * (USD_PER_MCHAR * mb + USD_PER_SUB_MB * sub_mb + USD_PER_TASK * TASKS_PER_TURN * len(eps))
     par = 4 / max(1, cc.CFG["judge"].get("parallel_calls") or 4)   # the rates are for 4 calls at once
-    mins = [max(MIN_FLOOR, round(r * mb * par)) for r in MIN_PER_MCHAR]
+    mins = [max(MIN_FLOOR, round(r * mb * par * time_f)) for r in MIN_PER_MCHAR]
     meta = json.load(open(os.path.join(pl.W, "meta.json")))
     n_slack = len({s for s in sessions if share_bundle.source_of(s) == "claude_tag"}) if not tag else 0
     est = dict(source=args.source, test_days=args.days or None, window=[meta["since"], meta["until"]], sessions=len(sessions), turns=len(eps), text_mchars=round(mb, 2),

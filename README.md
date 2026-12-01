@@ -45,7 +45,7 @@ on how much you use coding agents. You don't need to watch it, but the machine m
 Claude Code window open, until it finishes. If it is interrupted, running it again picks up where it stopped.
 
 **Cost:** the skill tells you the expected cost before it starts. It scales with how much text your sessions hold.
-The judge model is Claude Sonnet 5.5, billed to the API key your organisation gave you for this study at API list
+The judge model is Claude Opus 5.5, billed to the API key your organisation gave you for this study at API list
 prices, and Arcadia Impact reimburses it.
 
 ## What you get
