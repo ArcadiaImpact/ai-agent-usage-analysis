@@ -1,6 +1,5 @@
 {
   "name": "agent-logs-analysis",
-  "version": "0.1.0",
   "description": "Analyses your Claude Code and Codex logs on your own machine, shows you a summary, and prepares one zip you can choose to share with the Arcadia research team: labels and numbers from the analysis, plus (if you agree) the Slack threads you started with Claude. Nothing is uploaded for you.",
   "license": "MIT",
   "author": {
