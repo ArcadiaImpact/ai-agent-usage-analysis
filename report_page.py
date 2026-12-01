@@ -724,14 +724,12 @@ def kinds_table(f, titles=False, check=False):
     """Kind of work, opening into the taxonomy's sub-categories, each opening into its task types (1 -> 1.4 -> 1.4.1).
     Single tasks and their titles are not listed (the organiser, 2026-11-26). For an organiser's own copy, never the default:
     titles=True lets a task type open into its tasks by title; check=True adds the two sides of the uplift ratio."""
-    verdict = {"yes": "completed", "no": "not completed", "unclear": "unclear"}
-    rate = lambda k, n: f"{100 * k / n:.0f}%" if n else "n/a"   # noqa: E731  always a percentage here: the Tasks column gives the count
-
+    # no Completed column (removed 2026-12-01): the section's opening sentence gives how many tasks were completed
     def cells(g):
         n, bar = mix(g["labels"])
         per_h = f". {n / g['agent_hours']:.1f} per hour of agent active time" if g["agent_hours"] else ""
         chk = f"<td>{hrs(g.get('uplift_est'))}</td><td>{hrs(g.get('uplift_mine'))}</td>" if check else ""   # the ratio's two sides
-        return (f"<td>{g['n']:,}</td><td>{hrs(g['agent_hours'])}</td><td>{rate(g['done'], g['judged'])}</td><td>{times(g.get('uplift'))}</td>{chk}<td data-tip='{n:,} interventions over {g['n']:,} tasks{per_h}'>{n / max(g['n'], 1):.1f}</td><td>{bar}</td>")
+        return (f"<td>{g['n']:,}</td><td>{hrs(g['agent_hours'])}</td><td>{times(g.get('uplift'))}</td>{chk}<td data-tip='{n:,} interventions over {g['n']:,} tasks{per_h}'>{n / max(g['n'], 1):.1f}</td><td>{bar}</td>")
     rows = []
     for i, b in enumerate(f["buckets"]):
         name = UNCLASSIFIED if b["name"] == "None" else b["name"]
@@ -750,7 +748,6 @@ def kinds_table(f, titles=False, check=False):
                 for x in t["tasks"]:
                     n, bar = mix(x["labels"])
                     rows.append(f'<tr class="l3" data-parent="k{i}s{j}t{m}" hidden><td>{E(x["title"])}</td><td>{day(x["start"])}</td><td>{hrs(x["agent_min"] / 60)}</td>'
-                                f'<td>{verdict.get(x["completion"], "not judged")}</td>'
                                 + (f'<td>{times(x["est"] / (x["human_min"] / 60)) if x["est"] and x["human_min"] else ""}</td>'
                                    f'<td>{hrs(x["est"])}</td><td>{hrs(x["human_min"] / 60)}</td>' if check else "<td></td>")
                                 + f'<td>{n}</td><td>{bar}</td></tr>')
@@ -759,7 +756,7 @@ def kinds_table(f, titles=False, check=False):
     rows.append(f'<tr class="total"><td>All tasks</td>{cells(total)}</tr>')
     cols = list(zip(COPY["kinds_cols"], COPY["kinds_help"]))
     if check:   # the organiser's own copy also shows the two sides of the uplift ratio, to check it
-        cols[5:5] = list(zip(COPY["kinds_check_cols"], COPY["kinds_check_help"]))
+        cols[4:4] = list(zip(COPY["kinds_check_cols"], COPY["kinds_check_help"]))
     return (legend(INTERVENTIONS) + f'<div class="scroll"><table{" class=\"wraphead\"" if check else ""}><thead><tr>' + heads(cols)
             + "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>")
 
@@ -914,20 +911,20 @@ COPY = dict(
     away_tiles=[("of main-agent active time unattended", "{away_hours} of {run_hours}"),
                 ("longest unattended stretch", "One agent, within one turn")],
     sub_h="Sub-agents and parallel work",
-    sub_lead="At most {conc_peak} of your agents ran at the same time, and {conc_avg} on average while any agent was running. {sub_tasks} of your {tasks} tasks used sub-agents, in {subagent_runs} sub-agent runs.",
-    sub_tiles=[("peak agents running at once", "peak for main agents only: {conc_peak_main}"),
+    sub_lead="Across the {conc_any_long} when you had agents running, you averaged {conc_avg} agents at a time. The most you had running at once was {conc_peak}. Counts include main agents and sub-agents.",
+    sub_tiles=[("most agents running at once", "peak for main agents only: {conc_peak_main}"),
                ("avg. agents running at once", "Main agents only: {conc_avg_main}"),
-               ("of your tasks used sub-agents", "{sub_tasks} of {tasks} tasks, with {subagent_runs} sub-agent runs in total"),
+               ("of your tasks used sub-agents", "{sub_tasks} of {tasks} tasks, with {subagent_runs} sub-agent runs {sub_where}"),
                ("time with two or more agents running", "{conc_two} of the {conc_any} when any agent was running")],
+    sub_where=("in total", "in that task", "across those {sub_tasks} tasks"),   # no task, one task, several tasks used sub-agents
     kinds_h="Estimated uplift by kind of work",
     kinds_lead="Your {tasks} tasks were sorted into six kinds of research work and sub-tasks. Of the {judged} tasks, {done} were marked completed by an LLM judge.",
     kinds_how="Click a row to show its sub-categories, then its sub-tasks. Hover on each column header for its definition. An intervention is any follow-up prompt you sent after your first request. We classify them into {label_types} types. We do not include approvals, status requests, or slash commands.",
     kinds_open="Open every kind of work", kinds_close="Close all",
-    kinds_cols=("Kind of work", "Tasks", "Agent active time", "Completed", "Est. uplift", "Interventions per task", "Interventions by type"),
+    kinds_cols=("Kind of work", "Tasks", "Agent active time", "Est. uplift", "Interventions per task", "Interventions by type"),
     kinds_help=("The stage of research a task belongs to, as sorted by a judge model. Open a row to see its sub-categories, then its task types. The numbers are the taxonomy's codes.",
                 "How many tasks are in the row.",
                 "Time your agents spent actively working on these tasks. Waiting on a long job or on you is not counted. Agents running side by side each count.",
-                "Share of tasks that were completed.",
                 "Estimated labour uplift: how long a judge model estimated the work would take a person without AI, divided by your estimated active time on it. For completed tasks only.",
                 "Number of interventions over number of tasks.",
                 "The interventions split by type. Hover a colour for its share."),
@@ -976,11 +973,13 @@ COPY = dict(
                         denied="Tool calls blocked automatically", compactions="Conversations compacted", model_stops="Replies stopped by a model safety filter"),
     why_h="Where you had to step in",
     why_lead="{step_sentence}",
-    step_some="You stepped in because of an agent mistake on {mis_tasks} of {tasks} tasks.",
-    step_top=" {top} accounted for {top_n} of those {mis_n} interventions, most often because the agent {top_why}.",
-    step_top_many=" {top} accounted for {top_n} of those {mis_n} interventions, for several different reasons.",
-    step_tie=" {top} and {second} each accounted for {top_n} of those {mis_n} interventions.",
-    step_zero="You did not have to step in because of an agent mistake on any of your {tasks} tasks.",
+    # the opening sentences, as reworded on 2026-12-01: one leading mistake; two or three tied; more than three tied; two task types tied
+    step_some="You stepped in to correct an agent mistake on {mis_tasks} of {tasks} tasks.",
+    step_top=" {top} accounted for {top_n} of the {mis_n} follow-ups due to agent mistakes. The most common issue in those tasks was that the agent {top_why}.",
+    step_top_tied=" {top} accounted for {top_n} of the {mis_n} follow-ups due to agent mistakes. The most common issues in those tasks were that the agent {top_why}.",
+    step_top_many=" {top} accounted for {top_n} of the {mis_n} follow-ups due to agent mistakes. No single issue was most common in those tasks.",
+    step_tie=" {top} and {second} each accounted for {top_n} of the {mis_n} follow-ups due to agent mistakes.",
+    step_zero="You did not have to step in to correct an agent mistake on any of your {tasks} tasks.",
     step_cols=("Task type", "Tasks where you stepped in", "What went wrong"),
     step_help=("What kind of task it was, as sorted by a judge model.",
                "Tasks of this type in which you stepped in at least once because of an agent mistake, out of all your tasks of this type. One task can have several interventions.",
@@ -988,12 +987,8 @@ COPY = dict(
     step_see="See all {n} interventions", step_see_one="See the 1 intervention",
     went="The agent {what}.", went_many="The agent made {k} different kinds of mistake, {each} each.",
     mistake_other="made a mistake of this kind: {name}",
-    # in "How to read this page": what the reasons mean, in general (the person's split is in the section, why_split)
-    read_why=("Why you stepped in", "For each of your follow-ups that corrected, redirected or questioned the work, a judge model picks one reason: "
-              "an agent mistake (the work fell short, and a careful colleague would have got it right or asked first), you changing your mind "
-              "(the work was a reasonable reading of what you asked), or another reason, such as a routine check or an outside service failing."),
-    why_split="A judge model read {why_n} of your follow-ups that corrected, redirected or questioned the work. It put {mis_n} down to an agent mistake, "
-              "{changed_n} to you changing your mind, and {other_n} to another reason. A task can have several such messages, and several can be about the same mistake.",
+    why_split="An LLM judge classified {why_n} follow-ups where you corrected, redirected or questioned the work. It attributed {mis_n} to agent mistakes, "
+              "{changed_n} to changes in what you wanted, and {other_n} to other reasons. A task can have several such messages, and several can be about the same mistake.",
     why_gates=dict(mistake="Agent mistake", changed_mind="You changed your mind", other="Other"),
     why_msg="Message {k}", why_msg_next="First message of the next task", why_also="also",
     why_none="This run has no reasons for your interventions: it was analysed before that question was added.",
@@ -1138,9 +1133,10 @@ def page(f, files=None, not_shared=(), closing="", where="the share folder", ban
         rank_top_share=pct(f["attention"][0]["share"]) if f["attention"] else "n/a",
         conc_peak=str(cn["all"]["peak"]), conc_avg=f"{cn['all']['average']:.1f}" if cn["all"]["average"] else "n/a",
         conc_peak_main=str(cn["main"]["peak"]), conc_avg_main=f"{cn['main']['average']:.1f}" if cn["main"]["average"] else "n/a",
-        conc_two=hrs(cn["all"]["hours_two"]), conc_any=hrs(cn["all"]["hours_any"]),
+        conc_two=hrs(cn["all"]["hours_two"]), conc_any=hrs(cn["all"]["hours_any"]), conc_any_long=long_hrs(cn["all"]["hours_any"]),
         conc_two_share=pct(cn["all"]["hours_two"] / cn["all"]["hours_any"]) if cn["all"]["hours_any"] else "n/a",
         sub_tasks=f"{f['with_subagents']['tasks']:,}", sub_task_share=share(f["with_subagents"]["tasks"], f["tasks"]),
+        sub_where=C["sub_where"][min(f["with_subagents"]["tasks"], 2)].format(sub_tasks=f"{f['with_subagents']['tasks']:,}"),
         min_n=MIN_N, min_type=MIN_TYPE, min_map=MIN_MAP, touch_all=f"{f['touch_all']:.0f}" if f["touch_all"] else "n/a",
         labelled=f"{f['labelled']:,}", rate=f"{f['corrections_per_agent_hour']:.2f}" if f["corrections_per_agent_hour"] is not None else "n/a",
         cost=usd(f["cost"]), cost_per_done=usd(f["cost_per_done"]), cost_per_hour=usd(f["cost_per_est_hour"]), top_share=pct(f["top_share"]),
@@ -1163,11 +1159,12 @@ def page(f, files=None, not_shared=(), closing="", where="the share folder", ban
         if len(tt) > 1 and tt[1]["n"] == tt[0]["n"]:   # two task types lead together
             more = C["step_tie"].format(second=type_label(tt[1])[0].lower() + type_label(tt[1])[1:], **said)
         else:
-            more = C["step_top" if len(first) <= 3 else "step_top_many"].format(top_why=_or([mistake_phrase(x) for x in first]), **said)
+            words = [mistake_phrase(x) for x in first]   # tied mistakes are all named, joined with "and"
+            more = C["step_top" if len(first) == 1 else "step_top_tied" if len(first) <= 3 else "step_top_many"].format(
+                top_why=words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1], **said)
         v["step_sentence"] = C["step_some"].format(**said) + more
-    if wy:   # what the reasons mean goes with the page's other definitions; how the person's messages split, in the section
+    if wy:   # how the person's messages split, in the section (no general definition of the reasons on the page: removed 2026-12-01)
         g = wy["gates"]
-        reads.append(C["read_why"])
         v.update(why_n=f"{wy['n']:,}", mis_n=f"{g['mistake']:,}", changed_n=f"{g['changed_mind']:,}", other_n=f"{g['other']:,}")
     import share_bundle   # the fixed lists the share folder's names are checked against
     v.update(n_bash=len(share_bundle.BASH_HEADS), n_ext=len(share_bundle.FILE_EXT))
