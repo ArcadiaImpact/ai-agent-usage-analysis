@@ -478,6 +478,16 @@ def actions_text(v):
     return "|".join(x for x in out if re.fullmatch(ACTION, x)) or "none"
 
 
+LASTING_STAGE1, COMPLETION_STAGE1 = ("lasting", "replaced", "no_signal"), ("yes", "no", "unclear")
+
+
+def stage1_value(x, allowed):
+    """Stage 1's raw answer, kept for comparison. The judge's schema is not enforced in "tool" answer mode, so stage 1 can
+    write a value not on the list; such a task goes to stage 2, whose verdict is the one used, and the raw value is
+    shared as "other" (2026-11-30: it stopped exports at the privacy check)."""
+    return None if x in (None, "") else x if x in allowed else "other"
+
+
 def joined(pl):
     """Every task row with the judges' answers attached (still holds private text: used for the summary; the share
     files take only the allow-listed columns from it)."""
@@ -513,8 +523,8 @@ def joined(pl):
                  interventions_until_finished=v.get("interventions_until_finished"),
                  corrections_before_finish=ids(v.get("correction_tasks_before_finish")) if v else None,
                  corrections_after_finish=ids(v.get("correction_tasks_after_finish")) if v else None,
-                 evidence_tasks=ids(v.get("evidence_tasks")) if v else None, lasting_stage1=v.get("stage1"),
-                 completion_stage1=v.get("stage1_completed"), stage2_reason=v.get("reason"), full_window=v.get("full_window"),
+                 evidence_tasks=ids(v.get("evidence_tasks")) if v else None, lasting_stage1=stage1_value(v.get("stage1"), LASTING_STAGE1),
+                 completion_stage1=stage1_value(v.get("stage1_completed"), COMPLETION_STAGE1), stage2_reason=v.get("reason"), full_window=v.get("full_window"),
                  unsure=unsure.get(t), openai_outcome=oa.get(t), openai_outcome_own=oa_own.get(t),
                  openai_interventions=oi.get(t) if x or v else None,
                  interventions_incl_runner_up=x.get("value_incl_runner_up") if x else None,
@@ -561,7 +571,7 @@ SHARE_COLUMNS = collections.OrderedDict([
     ("run", r"s[0-9a-f]{8}-a\d{3,}"), ("continues_session", r"s[0-9a-f]{8}"),
     ("completion_own", WORDS("yes", "no", "unclear")), ("finished_in", ID), ("interventions_until_finished", NUM),
     ("corrections_before_finish", IDS), ("corrections_after_finish", IDS), ("evidence_tasks", IDS),
-    ("lasting_stage1", WORDS("lasting", "replaced", "no_signal")), ("completion_stage1", WORDS("yes", "no", "unclear")),
+    ("lasting_stage1", WORDS(*LASTING_STAGE1, "other")), ("completion_stage1", WORDS(*COMPLETION_STAGE1, "other")),
     ("stage2_reason", r"[a-z_ ]{1,30}"), ("full_window", BOOL), ("unsure", BOOL),
     ("openai_outcome", WORDS("success", "failed", "uncertain")), ("openai_outcome_own", WORDS("success", "failed", "uncertain")),
     ("openai_interventions", NUM), ("interventions_incl_runner_up", NUM), ("answers_agent", NUM)]
@@ -601,8 +611,8 @@ COLUMN_HELP = {
     "finished_in": "judge: the later task in which this task's work was finished",
     "interventions_until_finished": "corrections that opened later tasks before the work was finished",
     "corrections_before_finish": "those later tasks", "corrections_after_finish": "later tasks that corrected the finished result",
-    "evidence_tasks": "the later tasks the outcome judge based its verdict on", "lasting_stage1": "the first stage's lasting verdict",
-    "completion_stage1": "the first stage's completion answer", "stage2_reason": "why the task got a second, fuller look",
+    "evidence_tasks": "the later tasks the outcome judge based its verdict on", "lasting_stage1": "the first stage's lasting verdict (other: an answer not on its list)",
+    "completion_stage1": "the first stage's completion answer (other: an answer not on its list)", "stage2_reason": "why the task got a second, fuller look",
     "full_window": "the judge could see a full 14 days of later work", "unsure": "the first stage marked its verdict as unsure",
     "openai_outcome": "success, failed or uncertain, derived from completion and lasting", "openai_outcome_own": "the same from the task's own logs only",
     "openai_interventions": "interventions in the task plus corrections in later tasks",
