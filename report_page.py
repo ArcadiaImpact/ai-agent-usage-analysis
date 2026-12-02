@@ -8,6 +8,7 @@ import collections
 import datetime as dt
 import html
 import math
+import os
 import re
 import statistics
 
@@ -32,6 +33,7 @@ UNCLASSIFIED = "Unclassified tasks"   # how every table names tasks the taxonomy
 FRICTION_TOP = 5   # task types listed under each friction count
 MISTAKE_TOP = 5   # task types listed in "Where your agents make mistakes"
 GATES = ("mistake", "changed_mind", "other")   # the intervention reasons judge's first choice (judges/questions/intervention_reasons.md)
+TAXONOMY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "taxonomy_onet_ext.md")   # read for the attention map's descriptions
 STARTERS = (("you", "You"), ("agent", "Your agents"), ("subagent", "Their sub-agents"), ("script", "A script or schedule"))
 
 
@@ -394,9 +396,9 @@ def facts(rows, eps, agents, human_min, judge_cost=None, window_days=None, reaso
 
     types = collections.defaultdict(list)
     for r in ses:
-        types[r.get("subtask_name") or "No matching task"].append(r)
-    touch = [dict(name=k, n=len(v), touch=sum(r["human_active_min"] for r in v) / (sum(r["agent_min"] for r in v) / 60))
-             for k, v in types.items() if len(v) >= MIN_TYPE and k != "No matching task" and sum(r["agent_min"] for r in v) > 0]
+        types[(r.get("subtask") or "0", r.get("subtask_name") or "No matching task")].append(r)
+    touch = [dict(code=c, name=k, n=len(v), touch=sum(r["human_active_min"] for r in v) / (sum(r["agent_min"] for r in v) / 60))
+             for (c, k), v in types.items() if len(v) >= MIN_TYPE and c != "0" and k != "No matching task" and sum(r["agent_min"] for r in v) > 0]
     touch.sort(key=lambda p: -p["n"])
 
     costs = sorted((r["cost_usd"] for r in ses), reverse=True)
@@ -566,6 +568,12 @@ svg .axis{stroke:var(--ink);stroke-width:1}
 svg .split{stroke:var(--muted);stroke-width:1;stroke-dasharray:4 4}
 svg .dot{fill:var(--ink);fill-opacity:.55}
 svg [data-tip]:hover{opacity:.75}
+svg .dot[data-code]{cursor:pointer}
+svg .dot.on{fill:var(--agent);fill-opacity:1}
+svg .dot:focus-visible{outline:none;stroke:var(--ink);stroke-width:2}
+.tdesc{margin:0;max-width:74ch;font-size:14px;border-left:3px solid var(--rule);padding:4px 0 4px 12px}
+.tdesc b{display:block}
+.tdesc.hint{color:var(--muted)}
 .legend{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0;padding:0;list-style:none;font-size:13px}
 .legend em{font-style:normal;color:var(--muted)}
 .mix{display:flex;gap:1px;height:10px;width:96px;margin-left:auto}
@@ -666,6 +674,16 @@ document.querySelectorAll('[id$="rank-more"]').forEach(function(more){more.addEv
   more.setAttribute('data-open',open?'1':'0');
   more.textContent=more.getAttribute(open?'data-b':'data-a');
 })});
+function pick(dot){   // the attention map: a clicked dot shows its task type as the taxonomy describes it, under the chart
+  var sec=dot.closest('section');
+  sec.querySelectorAll('.dot.on').forEach(function(d){d.classList.remove('on');d.setAttribute('aria-pressed','false')});
+  dot.classList.add('on');dot.setAttribute('aria-pressed','true');
+  sec.querySelectorAll('.tdesc').forEach(function(t){t.hidden=t.getAttribute('data-code')!==dot.getAttribute('data-code')});
+}
+document.querySelectorAll('.dot[data-code]').forEach(function(d){
+  d.addEventListener('click',function(){pick(d)});
+  d.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();pick(d)}});
+});
 var tag=document.getElementById('with-tag');
 if(tag)tag.addEventListener('change',function(){
   document.querySelectorAll('.view').forEach(function(v){v.hidden=(v.getAttribute('data-view')==='all')!==tag.checked});
@@ -713,9 +731,30 @@ def touch_svg(pts, split_y):
     out.append(f'<line class="axis" x1="{L}" x2="{L + pw}" y1="{T + ph}" y2="{T + ph}"/><line class="axis" x1="{L}" x2="{L}" y1="{T}" y2="{T + ph}"/>')
     for (cx, cy), p in zip(dots, pts):
         tip = E(f"{p['name']}: {p['n']} tasks, {p['touch']:.0f} mins of your active time per agent active hour")
-        out.append(f'<circle class="dot" data-tip="{tip}" cx="{cx:.1f}" cy="{cy:.1f}" r="5"/>')
+        out.append(f'<circle class="dot" data-tip="{tip}" data-code="{E(p["code"])}" tabindex="0" role="button" aria-pressed="false" '
+                   f'aria-label="{E(p["name"])}" cx="{cx:.1f}" cy="{cy:.1f}" r="5"/>')
     out.append(f'<text x="{L + pw / 2}" y="{H - 6}" text-anchor="middle">{E(COPY["touch_axes"][0])}</text>'
                f'<text transform="translate(13 {T + ph / 2}) rotate(-90)" text-anchor="middle">{E(COPY["touch_axes"][1])}</text></svg>')
+    return "".join(out)
+
+
+def taxonomy_entries():
+    """Each task code's name and text in the taxonomy (taxonomy_onet_ext.md), word for word: {code: (name, text)}."""
+    try:
+        with open(TAXONOMY, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError:
+        return {}
+    return {c: (n, d.strip()) for c, n, d in re.findall(r"^\*\*(\d\.\d\.\d+) ([^*]+)\*\* (.+)$", text, re.M)}
+
+
+def touch_descs(pts):
+    """Under the attention map: a hint, and for each dot its task type as the taxonomy describes it, shown on click."""
+    tax = taxonomy_entries()
+    out = [f'<p class="tdesc hint" data-code="">{E(COPY["touch_pick"])}</p>']
+    for p in pts:
+        name, text = tax.get(p["code"], (p["name"], ""))
+        out.append(f'<p class="tdesc" data-code="{E(p["code"])}" hidden><b>{E(p["code"])} {E(name)}</b>{E(text)}</p>')
     return "".join(out)
 
 
@@ -947,7 +986,8 @@ COPY = dict(
                 Run="running experiments", Analyze="making sense of results", Communicate="writing up and sharing", **{"None": ""}),
     touch_h="Where your attention goes",
     touch_lead="Across all your logged tasks, you spent an estimated {touch_all} minutes working on them for every hour of agent active time.",
-    touch_how="Each dot is a task type you worked on at least {min_type} times. Dots farther right are more frequent; dots higher up took more of your time per agent active hour. Hover over a dot to see its name. The table below lists every task type with both numbers.",
+    touch_how="Each dot is a task type you worked on at least {min_type} times. Dots farther right are more frequent; dots higher up took more of your time per agent active hour. Hover over a dot to see its name, and click it to read how the taxonomy describes that task type. The table below lists every task type with both numbers.",
+    touch_pick="Click a dot to read its task type as the taxonomy describes it.",
     touch_none="This map needs at least {min_map} task types with {min_type} or more tasks each. Your logs do not have that many yet.",
     touch_axes=("# of tasks of this type in the month (log scale)", "Estimated minutes you spent per agent active hour"),
     touch_quadrants=("rare, hands-on", "frequent, hands-on", "rare, hands-off", "frequent, hands-off"),
@@ -1214,7 +1254,7 @@ def page(f, files=None, not_shared=(), closing="", where="the share folder", ban
 
     mapped = len(f["touch"]) >= MIN_MAP and f["touch_all"]
     S.append("<section>" + head("touch")
-             + (f'<div class="chart narrow">{touch_svg(f["touch"], f["touch_all"])}</div>'
+             + (f'<div class="chart narrow">{touch_svg(f["touch"], f["touch_all"])}</div>{touch_descs(f["touch"])}'
                 if mapped else p("touch_none", "")) + "</section>")
 
     if f["attention"]:
