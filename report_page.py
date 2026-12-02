@@ -969,6 +969,7 @@ COPY = dict(
                ("time with two or more agents running", "{conc_two} of the {conc_any} when any agent was running")],
     sub_where=("in total", "in that task", "across those {sub_tasks} tasks"),   # no task, one task, several tasks used sub-agents
     kinds_h="Estimated uplift by kind of work",
+    kinds_caveat="This is an LLM judge's estimate of how long a competent professional, without AI, would need to do the work your agents did. It does not measure how useful that work was, or directly whether its outputs were valuable to your work.",
     kinds_lead="Your {tasks} tasks were sorted into six kinds of research work and sub-tasks. Of the {judged} tasks, {done} were marked completed by an LLM judge.",
     kinds_how="Click a row to show its sub-categories, then its sub-tasks. Hover on each column header for its definition. An intervention is a follow-up message from you that corrects the work, redirects it, verifies it, or answers a question the agent asked. We do not count adding scope or the next piece of work, approvals, status requests or slash commands.",
     kinds_open="Open every kind of work", kinds_close="Close all",
@@ -1237,8 +1238,9 @@ def page(f, files=None, not_shared=(), closing="", where="the share folder", ban
     # for context, above everything: how much there was (tasks, the person's hours, agent hours)
     # agent workdays sit with the context: they measure input, not uplift (the organiser, 2026-12-01)
     context = tiles([tile(x, "ctx_tiles", i) for i, x in enumerate((v["tasks"], v["human_hours"], v["agent_hours"]))] + [tile(v["workdays"], "tile_workdays")], "tiles ctx")
+    # the uplift tile sits with its own section, under its caveat, not with the headline tiles (the organiser, 2026-12-02)
     S.append("<section>" + p("intro", "lead") + context + tiles([
-        tile(v["zero"], "tile_zero"), tile(v["hz_est"], "tile_horizon"), tile(v["up_done"], "tile_uplift")])
+        tile(v["zero"], "tile_zero"), tile(v["hz_est"], "tile_horizon")])
         + (f'<details class="read" open><summary>{say(C["read_h"])}</summary><dl>' + "".join(f'<dt data-e="read.{i}.0">{say(t)}</dt><dd data-e="read.{i}.1">{say(d, v)}</dd>' for i, (t, d) in enumerate(reads))
            + "</dl></details>" if C["read"] else "") + "</section>")
 
@@ -1249,7 +1251,8 @@ def page(f, files=None, not_shared=(), closing="", where="the share folder", ban
     S.append("<section>" + head("sub") + tiles([tile(x, "sub_tiles", i) for i, x in enumerate((v["conc_peak"], v["conc_avg"], v["sub_task_share"], v["conc_two_share"]))])
              + "</section>")
 
-    S.append("<section>" + head("kinds") + f'<button type="button" class="plain" id="kinds-all" data-a="{E(C["kinds_open"])}" data-b="{E(C["kinds_close"])}">'
+    S.append("<section>" + h2("kinds_h") + tiles([tile(v["up_done"], "tile_uplift")]) + p("kinds_caveat") + p("kinds_lead", "lead") + p("kinds_how")
+             + f'<button type="button" class="plain" id="kinds-all" data-a="{E(C["kinds_open"])}" data-b="{E(C["kinds_close"])}">'
              f'{E(C["kinds_open"])}</button>' + kinds_table(f, titles, check) + "</section>")
 
     mapped = len(f["touch"]) >= MIN_MAP and f["touch_all"]
