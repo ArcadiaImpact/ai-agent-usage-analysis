@@ -9,6 +9,10 @@ is installed, on an API key we supply, with a summary for the participant and a 
   python3 skill_run.py estimate      extract + fulltext (no judge calls); prints the size and the expected cost
                                      (--days N: a cheap test run on the last N days only)
   python3 skill_run.py analyze       the judging pipeline (pipeline.py), on the saved key only; resumable
+                                     (writes progress.html and progress.json as it goes: progress_page.py)
+  python3 skill_run.py progress      how far `analyze` has got, as a text bar and a rough time left
+                                     (--open: just after `analyze` starts, open progress.html and print the message
+                                     for the participant)
   python3 skill_run.py report        report.html, share-details.md + .html (stay local), share/ (numbers and labels only)
                                      and the one file to upload: a zip of share/, nothing else
                                      (--open: also open report.html in the default browser)
@@ -61,7 +65,10 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
+import time
 
+import progress_page
 import share_bundle
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -437,10 +444,20 @@ def run_step(pl, step):
     failed = [0]
     run_parallel = pl.run_parallel
 
-    def counting(*a, **k):
-        n = run_parallel(*a, **k)
-        failed[0] += n or 0
-        return n
+    def counting(fn, items, n, label):
+        items, done, lock = list(items), [0], threading.Lock()
+        progress_page.step_done(pl.W, step, label, 0, len(items))
+
+        def counted(x):   # each unit finished, judged or failed, moves the progress page (progress_page.py)
+            try:
+                return fn(x)
+            finally:
+                with lock:
+                    done[0] += 1
+                    progress_page.step_done(pl.W, step, label, done[0], len(items))
+        k = run_parallel(counted, items, n, label)
+        failed[0] += k or 0
+        return k
     pl.run_parallel = counting
     try:
         pl.main([step])
@@ -498,8 +515,25 @@ def analyze(args):
     again = "." if tag else "; the key is kept until then (run `key-delete` to remove it now)."
     in_process = os.environ.get("AI_LOG_RESEARCH_IN_PROCESS")   # tests: a fake judge lives in this process
     run = (lambda s: run_step(pl, s)) if in_process else step_in_child
+    est = json.load(open(os.path.join(out, "estimate.json"))) if os.path.exists(os.path.join(out, "estimate.json")) else {}
+    tracker = progress_page.Tracker(out, pl.W, AGENT_NAME, [est["minutes_low"], est["minutes_high"]] if "minutes_low" in est else None)
+    tracker.start()
+    try:
+        analyze_steps(pl, tag, run, again, tracker)
+    except BaseException:
+        tracker.end("stopped")
+        raise
+    tracker.end("complete")
+    if not tag:
+        key_delete()
+    print("analyze: complete")
+
+
+def analyze_steps(pl, tag, run, again, tracker):
+    """`analyze`'s steps in order; raises SystemExit when the run is incomplete, and marks it complete otherwise."""
     failed = False
     for step in pl.STEPS:
+        tracker.step(step)
         if step == "fulltext" and fulltext_current(pl):
             continue
         rc = run(step)
@@ -521,9 +555,6 @@ def analyze(args):
         raise SystemExit(1)
     with open(done_file(pl), "w") as fh:
         json.dump(dict(complete=True), fh)
-    if not tag:
-        key_delete()
-    print("analyze: complete")
 
 
 # ---------------------------------------------------------------- what the judges found, joined per task
@@ -1218,6 +1249,55 @@ def open_report(path):
         return False
 
 
+MSG_RUNNING = ("The analysis is running. You can leave it and come back later: you don't need to watch it. Keep this machine "
+               "on and awake, with this window open, until it finishes. If you are connected to this machine over SSH, keep "
+               "that connection open too. If it is interrupted, running it again picks up where it stopped.")
+
+
+def progress_message(opened, link):
+    """What the participant reads once `analyze` has started (`progress --open`), fixed in code like the estimate."""
+    if opened:
+        more = (f"A progress page has opened in your browser: [the progress page]({link}). It shows roughly how far the "
+                "analysis has got and how long is left. You can also ask me here how it is going.")
+    else:
+        more = "To see how far it has got and roughly how long is left, ask me here how it is going."
+    return MSG_RUNNING + "\n\n" + more
+
+
+def progress(args):
+    """How far `analyze` has got (progress_page.py). With --open, run just after starting `analyze` in the background:
+    waits a little for the progress page, opens it, and prints the message for the participant."""
+    out = out_dir()
+    page = os.path.join(out, progress_page.PAGE)
+    if args.open:
+        for _ in range(20):   # `analyze` writes the page within a few seconds of starting
+            s = progress_page.status(out)
+            if s and s["state"] == "running" and time.time() - s["started"] < 600:
+                break
+            time.sleep(0.5)
+        else:   # `analyze` has not written it yet (or runs after this, when the agent cannot run it in the background)
+            est = json.load(open(os.path.join(out, "estimate.json"))) if os.path.exists(os.path.join(out, "estimate.json")) else {}
+            progress_page.Tracker(out, os.path.join(out, "work"), AGENT_NAME,
+                                  [est["minutes_low"], est["minutes_high"]] if "minutes_low" in est else None).write()
+        opened = open_report(page)
+        print(f"progress: {'opened' if opened else 'not opened'}")
+        print(MSG_START)
+        print(progress_message(opened, file_link(page)))
+        print(MSG_END)
+        return
+    s = progress_page.status(out)
+    if not s:
+        print("progress: the analysis has not started in this results folder")
+        return
+    pct, doing, timing, warn = s["lines"]
+    print(f"progress: {progress_page.bar(s['fraction'] if s['state'] != 'complete' else 1)} {pct}")
+    print(f"progress: {doing}")
+    print(f"progress: {timing}")
+    if warn:
+        print(f"progress: {warn}")
+    print(f"progress: page {file_link(page)}")
+
+
 def report(args):
     out = out_dir()
     tag = source_of(out) == "tag"
@@ -1270,7 +1350,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name, fn in (("key-command", key_command), ("key-save", key_save), ("key-check", key_check), ("key-delete", key_delete), ("estimate", estimate),
                      ("analyze", analyze), ("analyze-step", analyze_step), ("slack-brief", slack_brief), ("slack-collect", slack_collect), ("report", report),
-                     ("where", where)):
+                     ("progress", progress), ("where", where)):
         p = sub.add_parser(name)
         p.set_defaults(fn=fn)
         if name == "analyze-step":
@@ -1287,6 +1367,9 @@ def main(argv=None):
                            "into the chat: read it from standard input")
         if name == "report":
             p.add_argument("--open", action="store_true", help="also open report.html in the default browser")
+        if name == "progress":
+            p.add_argument("--open", action="store_true", help="just after starting `analyze`: open the progress page and "
+                           "print the message for the participant")
         if name == "estimate":
             p.add_argument("--resume", action="store_true", help="keep the current results folder instead of starting a new one")
             p.add_argument("--no-codex", action="store_true", help="leave out Codex logs (~/.codex/sessions)")

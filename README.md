@@ -42,7 +42,9 @@ share with us. Taking part is voluntary, and nothing reaches us unless you uploa
 
 **Time:** a few minutes of your attention. The analysis runs on its own, from a few minutes to a few hours depending
 on how much you use coding agents. You don't need to watch it, but the machine must stay on and awake, with the
-Claude Code window open, until it finishes. If it is interrupted, running it again picks up where it stopped.
+Claude Code window open, until it finishes. While it runs, a page in your browser shows roughly how far it has got
+and how long is left, and you can ask Claude how it is going. If it is interrupted, running it again picks up where it
+stopped.
 
 **Cost:** the skill tells you the expected cost before it starts. It scales with how much text your sessions hold.
 The judge model is Claude Opus 5.5, billed to the API key your organisation gave you for this study at API list

@@ -106,12 +106,13 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
    different tone, language, format or length. Wait for their answer. This is the final yes: if it is no, run
    `key-delete`, say that the key has been removed from this machine, and stop.
 
-5. **Analyse.** Run `analyze` in the background. Your whole message is then the text inside the fence below, copied
-   exactly in the same way. Do not show the fence itself.
+5. **Analyse.** Run `analyze` in the background. Then run `progress --open`: it opens a page in their browser that
+   shows how far the analysis has got, when it can. Your whole message is the text it printed between the lines `---- message for the participant ----` and `---- end ----`, copied exactly in the same
+   way. Do not show the marker lines.
 
-   ````markdown
-   The analysis is running. You can leave it and come back later: you don't need to watch it. Keep this machine on and awake, with this window open, until it finishes. If you are connected to this machine over SSH, keep that connection open too. If it is interrupted, running it again picks up where it stopped.
-   ````
+   While it runs, if they ask how it is going, run `progress` and tell them its lines in plain words: how far it has
+   got, the step it is on and the rough time left. This is not a result. If it says there has been no sign of the
+   analysis for some minutes and `analyze` is no longer running, run `analyze` again: it picks up where it stopped.
 
    If it ends with INCOMPLETE, run it once more; it retries only what failed. If it is still incomplete, stop and show the message. If the message says a step
    was stopped by the operating system, the machine ran out of memory: ask them to close other programs before you run
