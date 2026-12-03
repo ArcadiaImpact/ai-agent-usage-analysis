@@ -371,7 +371,7 @@ def runtime_hours(eps):
     return sum(one(e) for e in eps if e.get("initiator", "person") not in ("script", "schedule"))
 
 
-def facts(rows, eps, agents, human_min, judge_cost=None, window_days=None, reasons=None):
+def facts(rows, eps, agents, human_min, judge_cost=None, window_days=None, reasons=None, left_out=None):
     """Everything the report prints. rows: skill_run.joined(); eps, agents: the turns and sub-agent runs of the work
     folder; human_min: pipeline.human_minutes_all(eps). Task counts and rates use session tasks unless a line says
     otherwise: a sub-agent's time and cost are already inside the task that launched it. reasons: the intervention
@@ -424,7 +424,7 @@ def facts(rows, eps, agents, human_min, judge_cost=None, window_days=None, reaso
 
     return dict(
         window=(span[0], span[-1]) if span else None, sessions=len({r["session"] for r in ses}), tasks=len(ses),
-        subagent_tasks=len(rows) - len(ses), active_days=active, agent_hours=agent_h, human_hours=human_h,
+        subagent_tasks=len(rows) - len(ses), left_out=dict(left_out or {}), active_days=active, agent_hours=agent_h, human_hours=human_h,
         ratio=agent_h / human_h if human_h else None,
         # OpenAI's definition: eight hours of agent runtime are one agent workday; a researcher has one workday per calendar day
         runtime_hours=runtime, window_days=days_all, workdays=runtime / WORKDAY_H / days_all if days_all else None,
@@ -899,6 +899,18 @@ def went_wrong(leaves):
     return COPY["went"].format(what=_or([f"{mistake_phrase(x)} ({x['n']})" for x in first + second]))
 
 
+def left_out_note(f):
+    """The tasks tile's note on the session tasks left out of the page, with the task judge's reason for each kind."""
+    lo = {k: n for k, n in f["left_out"].items() if n}
+    n = sum(lo.values())
+    if not n:
+        return COPY["left_out_none"]
+    why = COPY["left_out_why"]
+    order = [k for k in why if k in lo] + sorted(k for k in lo if k not in why)
+    parts = [why.get(k, why["other"]).format(n=f"{lo[k]:,}") for k in order]
+    return COPY["left_out_note"].format(n=f"{n:,}", pct=pct(n / (n + f["tasks"])), all=f"{n + f['tasks']:,}", why=_and(parts))
+
+
 def type_label(t):
     """A task type in a few plain words ('Answering technical questions'); the taxonomy's own name when it has none."""
     return COPY["type_short"].get(t["code"]) or (UNCLASSIFIED if t["code"] == "0" else t["name"])
@@ -960,9 +972,14 @@ COPY = dict(
           ("Completed", "An LLM judge reads the task’s own logs and marks it complete if its goal was reached: what was asked for ran, passed or was produced, a question was answered correctly, or you accepted the result or moved on to use it. A task whose work was finished in a later task also counts."),
           ("Intervention", "A follow-up message from you that an LLM judge classifies as correcting the work, redirecting it, verifying the work, or answering a question the agent asked you. Adding scope or the next piece of work, progress checks, go-aheads and thanks are not counted, and neither are messages from a script, a schedule or another agent."),
           ("Time horizon", "The task length at which agents complete a task without intervention 50% of the time. Task length is human-equivalent time, estimated by an LLM judge.")],
-    ctx_tiles=[("tasks logged this month", "Only tasks that fall under a task type in the taxonomy: other work is left out of this page"),
+    ctx_tiles=[("tasks logged this month", "Only tasks that fall under a task type in the taxonomy. {left_out_note}"),
                ("time you spent this month with coding agents", "Estimated from the timing of your messages"),
                ("active time of all your agents working", "All main agents and their sub-agents")],
+    # tasks the task judge gave no task type ("0"), left out of the page (pipeline.left_out), by its zero_reason (2026-12-03)
+    left_out_none="None of your tasks were left out.",
+    left_out_note="Another {n} ({pct} of all {all}) were left out of this page: {why}.",
+    left_out_why=dict(not_ai_rd="{n} not AI R&D or its supporting engineering", too_little_evidence="{n} with too little in the logs to tell what the work was",
+                      ai_rd_no_match="{n} AI R&D with no matching task type", other="{n} for another reason"),
     tile_workdays=("agent workdays per researcher workday", "{runtime_hours} of agent runtime ÷ {workday_h} hours, per calendar day over {window_days} days, following OpenAI's definition"),
     tile_zero=("of tasks were completed with no interventions", "{zero_n} of your {iv_judged} tasks reviewed"),
     tile_horizon=("task length at a 50% chance of completion without interventions", "This is how long an LLM judge estimated the task would take a person without AI"),
@@ -1178,7 +1195,7 @@ def page(f, files=None, not_shared=(), closing="", where="the share folder", ban
         agent_hours=hrs(f["agent_hours"]), human_hours=hrs(f["human_hours"]), ratio=f"{f['ratio']:.1f}" if f["ratio"] else "n/a",
         workdays=f"{f['workdays']:.2f}" if f["workdays"] is not None else "n/a", workday_h=WORKDAY_H, active_days=f["active_days"],
         runtime_hours=hrs(f["runtime_hours"]), window_days=f["window_days"],
-        tasks=f"{f['tasks']:,}", sessions=f"{f['sessions']:,}", judged=f"{a['judged']:,}",
+        tasks=f"{f['tasks']:,}", sessions=f"{f['sessions']:,}", left_out_note=left_out_note(f), judged=f"{a['judged']:,}",
         clean=share(a["clean"], a["iv_judged"]), done=share(a["done"], a["judged"]), one_shot=share(a["one_shot"], a["judged"]),
         zero=share(a["zero"], a["iv_judged"]), iv_judged=f"{a['iv_judged']:,}", zero_n=f"{a['zero']:,}", done_n=f"{a['done']:,}", unjudged=f"{a['n'] - a['judged']:,}", hz_agent=span(f["horizon_agent"]), hz_est=span(f["horizon_est"]),
         hz_n=f"{f['horizon_agent']['n']:,}",

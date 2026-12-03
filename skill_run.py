@@ -1222,8 +1222,12 @@ def report_facts(pl, rows, tag=True):
     unrecorded = round(pl.analysis_cost()["usd"] - sum(cost.values()), 2)
     if unrecorded > 0:
         cost["requests whose answer was not kept"] = unrecorded
+    every = pl.jl(pl.TASKS)   # left-out tasks are not among rows: count the session tasks given no task type, by reason
+    gone = pl.left_out(every)
+    reasons = collections.Counter(r.get("zero_reason") if r.get("zero_reason") in pl.ZERO_REASONS[1:] else "other"
+                                  for r in every if r["task_id"] in gone and r["kind"] == "session" and (tag or logs(r["session"])))
     return report_page.facts(rows, eps, agents, human_min, cost, window_days=days,
-                             reasons=intervention_reasons(pl))
+                             reasons=intervention_reasons(pl), left_out=reasons)
 
 
 def has_tag(rows):
