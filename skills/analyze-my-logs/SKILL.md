@@ -77,18 +77,21 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
       be signed in to Claude Code with their claude.ai account (not an API key), and then start a new session and run
       this skill again. Ask whether to carry on without Slack; if yes, go to step 3.
    2. Run `slack-brief` (add `--days N` on a test run, the same N as `estimate --days`). Start **one helper** with the
-      Agent tool, on the Haiku model (`model: "haiku"`), and give it the text `slack-brief` printed, word for word, as
-      its whole task. Wait for its reply: five lines with two Slack user ids and three counts. Do not ask it for
-      anything else, and do not read Slack yourself.
-   3. If you have no Agent tool, or the helper replies `NO-SLACK-TOOLS`, tell the participant that reading Slack in
-      this conversation uses more of their own Claude plan, and ask whether to go on. If yes, follow the brief's steps
-      yourself. If no, go to step 3.
+      Agent tool, as this plugin's `slack-reader` agent (`subagent_type: "agent-logs-analysis:slack-reader"`, with no
+      `model` argument: the agent is pinned to Claude Haiku 5.5), and give it the text `slack-brief` printed, word for
+      word, as its whole task. If that agent is not found, or it fails with an error about its model (for example
+      `model_not_found`: the model may not exist or the account may not have access to it), start the helper once more
+      as a general helper on the Haiku model (`model: "haiku"`) with the same task. Wait for its reply: five lines with
+      two Slack user ids and three counts. Do not ask it for anything else, and do not read Slack yourself.
+   3. If you have no Agent tool, neither helper worked, or the helper replies `NO-SLACK-TOOLS`, tell the
+      participant that reading Slack in this conversation uses more of their own Claude plan, and ask whether to go
+      on. If yes, follow the brief's steps yourself. If no, go to step 3.
    4. Run `slack-collect --me <participant's id> --claude <Claude's id>` with the two ids from the reply (leave out
       `--claude` if it is unknown; add `--days N` on a test run) and tell them the counts it prints: threads kept,
       threads the search found, read and not read. It keeps only threads whose first message is theirs. If it says
-      threads were not read, start the helper once more with the same brief and run `slack-collect` again; if some are
-      still not read, say how many and go on. If it says some results could not be read as messages, tell them those
-      were left out, and go on.
+      threads were not read, start the helper once more, the same way, with the same brief and run `slack-collect`
+      again; if some are still not read, say how many and go on. If it says some results could not be read as
+      messages, tell them those were left out, and go on.
 
 3. **The key.** Run `key-command`. Your whole next message is the text it printed between the lines
    `---- message for the participant ----` and `---- end ----`, copied exactly in the same way as the opening text. Do
