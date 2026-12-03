@@ -178,7 +178,7 @@ def source_of(session):
 
 
 QUESTIONS_SHARED = ("human_time", "interventions", "autonomy", "report_accuracy", "consequential_actions", "ask_specificity",
-                    "subagent_labels", "intervention_reasons", "human_time_model")   # the one-question judges (pipeline.QUESTION_NAMES) and the other-model estimate
+                    "subagent_labels", "intervention_reasons", "refusals", "human_time_model")   # the one-question judges (pipeline.QUESTION_NAMES) and the other-model estimate
 TOKEN_FIELDS = ("calls", "inp", "cache_read", "cache_w5m", "cache_w1h", "out", "thinking", "ctx_max")
 TOKENS = MAP(MODEL, OBJ(**{k: NUM for k in TOKEN_FIELDS}))
 COUNTS = MAP(VOCAB, NUM)
@@ -574,7 +574,7 @@ def build(cc, pl, I, run_id, rows):
     for name in t:   # every row says which export it is from
         t[name] = [dict(run_id=run_id, **row) for row in t[name]]
     manifest = dict(
-        share_schema=7, tables={name: len(v) for name, v in t.items()},
+        share_schema=8, tables={name: len(v) for name, v in t.items()},   # 8: refusals (2026-12-03)
         utc_offset_minutes=-(time.altzone if time.localtime().tm_isdst > 0 else time.timezone) // 60,
         platform=closed(PLATFORMS)(sys.platform), python=".".join(map(str, sys.version_info[:3])), extracted_at=meta.get("extracted_at"),
         skill_commit=skill_commit(cc.HERE),

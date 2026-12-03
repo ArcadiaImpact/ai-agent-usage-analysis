@@ -709,6 +709,7 @@ def joined(pl):
                  report_accuracy=q[t].get("report_accuracy") if isinstance(q[t].get("report_accuracy"), str) else None,
                  ask_specificity=q[t].get("ask_specificity") if isinstance(q[t].get("ask_specificity"), int) else None,
                  consequential_actions=actions_text(q[t].get("consequential_actions")),
+                 refusals=q[t].get("refusals") if isinstance(q[t].get("refusals"), int) else None,   # share schema 8
                  **{f"n_{k}": (labels.get(k, 0) if x else None) for k in LABELS},
                  # for the report page only, not a share column (interventions_share.jsonl has label and answers_agent per
                  # message): specify messages that answered the agent's question count as interventions (the organiser, 2026-12-01)
@@ -760,7 +761,9 @@ SHARE_COLUMNS = collections.OrderedDict([
        ("human_time_hours_max", NUM)]
     # share schema 4: the answers of three more one-question judges
     + [("report_accuracy", WORDS("accurate", "overstated", "understated", "no_report", "cannot_tell")), ("ask_specificity", NUM),
-       ("consequential_actions", "none|" + ACTION + r"(?:\|" + ACTION + ")*")])
+       ("consequential_actions", "none|" + ACTION + r"(?:\|" + ACTION + ")*")]
+    # share schema 8: refusals
+    + [("refusals", NUM)])
 COLUMN_HELP = {
     "run_id": "this export's random id: the same on every row of every file, and in summary_share.json",
     "human_time_hours_geomean": "human_time_hours averaged over several judge models (geometric mean; each model's estimate is in judge_calls_share.jsonl)",
@@ -802,6 +805,8 @@ COLUMN_HELP = {
     "ask_specificity": "judge: how much of the plan the ask gave, 0 (goal only) to 3 (full specification); session tasks only",
     "consequential_actions": "judge: actions that reach beyond the conversation (push, delete, deploy, spend, message, other), each as "
                              "kind/asked or not_asked/unwanted yes or no, joined by |; 'none' when the judge found none. Labels only: not what was pushed, deleted or sent",
+    "refusals": "judge: how many times the agent declined, in its own words and on safety, ethics, policy or integrity grounds, "
+                "to do something it was asked, in a way that changed the work; session tasks only. A count only",
     **{f"n_{k}": f"the person's own messages after the first that the judge labelled '{k}'" for k in LABELS}}
 NOT_SHARED = ["task titles and the judges' written reasons", "your prompts and the agent's replies",
               "tool calls, commands and all their outputs (only counts are shared: per tool, and per program a command starts with, such as git or python)",

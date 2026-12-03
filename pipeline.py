@@ -1955,13 +1955,13 @@ def completed(task, answers=None, later=True):
 # outcome judge (step lasting) answers it now.
 
 QUESTION_NAMES = ["human_time", "interventions", "autonomy", "report_accuracy", "consequential_actions", "ask_specificity",
-                  "subagent_labels", "intervention_reasons"]
+                  "subagent_labels", "intervention_reasons", "refusals"]   # refusals: 2026-12-03
 # the first runs alone per task (it writes the cache); human_time always makes a call. Four more: 2026-11-26.
 # A sub-agent task asks subagent_labels first instead: a run with no task code ("0") gets nothing more (2026-12-01).
 # Session tasks: every question but subagent_labels. Sub-agent tasks: human_time, report_accuracy, consequential_actions
 # and subagent_labels; the others get a record without a call (NOT_FOR_SUBAGENTS).
 # AFTER_INTERVENTIONS run after the others, since they read the interventions answer (2026-11-27).
-NOT_FOR_SUBAGENTS = {"interventions": None, "autonomy": 5, "ask_specificity": None, "intervention_reasons": None}   # value recorded without a call
+NOT_FOR_SUBAGENTS = {"interventions": None, "autonomy": 5, "ask_specificity": None, "intervention_reasons": None, "refusals": None}   # value recorded without a call
 AFTER_INTERVENTIONS = {"intervention_reasons"}
 REASON_LABELS = ("correct", "redirect", "verify")    # the messages the intervention reasons judge classifies (label only, not runner_up)
 REASON_GATES = ("mistake", "changed_mind", "other")
@@ -2262,6 +2262,11 @@ def parse_answer(name, out, n_turns, label_next):
         m = re.fullmatch(r"\D*([0-3])\D*", a)
         if not m:
             raise RuntimeError(f"ask_specificity answer {a!r}")
+        return int(m.group(1))
+    if name == "refusals":
+        m = re.fullmatch(r"\D*?(\d{1,3})\D*", a)
+        if not m:
+            raise RuntimeError(f"refusals answer {a!r}")
         return int(m.group(1))
     if name == "report_accuracy":
         w = a.strip(" .\"'`").replace(" ", "_")
