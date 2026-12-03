@@ -332,6 +332,13 @@ def check_one_provider():
         raise SystemExit(f"this results folder was judged with {', '.join(other)}, and the key now set is {judge_api.NAMES[mine]} key. "
                          "Answers from two companies' models are not mixed. Use the same kind of key as before, or run "
                          "`estimate` again to start a new results folder.")
+    # nor two judge models of one company (2026-12-03: answers from an older copy's Sonnet, continued with Opus)
+    norm = lambda m: str(m).split("/")[-1].replace(".", "-")   # noqa: E731  Anthropic's and OpenRouter's names
+    main = collections.Counter(r["model"] for f in JUDGE_FILES for r in jl(f) if r.get("model") and r.get("question") != OTHER_MODEL)
+    other = sorted(m for m in main if norm(m) != norm(judge_model()))
+    if other:
+        raise SystemExit(f"this results folder was judged with {', '.join(other)}, and the judge model is now {judge_model()}. "
+                         "Answers from two judge models are not mixed: run `estimate` again to start a new results folder.")
 
 
 def _busy(status):
@@ -2360,7 +2367,8 @@ def parse_reasons(a, targets, codes):
     """The intervention reasons answer (one "k: gate / primary / secondary, ..." line per message) as a list of
     {k, label, gate, primary, secondary}; raises if it does not fit (the call is then retried). label is the
     interventions judge's. When the gate is not mistake, primary and secondary are cleared; with it, primary is needed.
-    Secondary leaves: unknown codes raise; repeats and the primary are dropped; at most three are kept."""
+    Secondary leaves: unknown codes raise; repeats and the primary are dropped; at most three are kept. Lines for messages
+    not in targets, and repeated lines, are ignored; a missing target raises."""
     label = dict((k, l) for k, l in targets)
     out = []
     for line in a.strip().strip("`").splitlines():
@@ -2371,6 +2379,8 @@ def parse_reasons(a, targets, codes):
         if not m:
             raise RuntimeError(f"intervention_reasons line {line!r}")
         k, gate = m.group(1).lower(), m.group(2).lower().replace(" ", "_")
+        if k not in label or k in {x["k"] for x in out}:   # a message it was not asked about, or one already answered (2026-12-03)
+            continue
         if gate not in REASON_GATES:
             raise RuntimeError(f"intervention_reasons gate {gate!r} for {k}")
         code = lambda s: None if s.strip(" `.\"'").lower() in ("none", "-", "") else s.strip(" `\"'").upper()
@@ -2850,6 +2860,30 @@ def output_line(r, n, names, project, files, link):
             f"{float(r['agent_min']):.0f} | {project or '-'} | {', '.join(files) or '-'} | {link} | {r['title']} | {first}")
 
 
+REPAIR_SHARE = 0.1   # outputs: an answer with up to this share of the week's tasks missing, repeated or unknown is repaired
+
+
+def repair_partition(outs, rs):
+    """The outputs answer made a partition of the week's tasks 1..len(rs) (2026-12-03: on weeks of hundreds of tasks the
+    judge dropped or repeated a number on every attempt, and the week was lost). A number outside 1..N is dropped; a
+    repeated one stays in the first output that has it; a missing one becomes an output of its own. Outputs left with
+    no task are dropped. Returns (outputs, how many numbers were missing, repeated or unknown)."""
+    n, seen, fixed, out = len(rs), set(), 0, []
+    for o in outs:
+        keep = []
+        for i in o.get("tasks") or []:
+            if not isinstance(i, int) or isinstance(i, bool) or not 1 <= i <= n or i in seen:
+                fixed += 1
+                continue
+            seen.add(i)
+            keep.append(i)
+        if keep:
+            out.append(dict(o, tasks=keep))
+    missing = [i for i in range(1, n + 1) if i not in seen]
+    out += [dict(id="new", title=rs[i - 1]["title"], tasks=[i]) for i in missing]
+    return out, fixed + len(missing)
+
+
 def merge_linked(outs, number, links):
     """A task that the task judge says carries on another task (continues_task) goes in that task's output: if the two
     landed in different outputs of the same week, the outputs are merged (into the earlier one). Returns the number of
@@ -2923,21 +2957,23 @@ def step_outputs():
         else:
             if wk in done:
                 supersede("outputs", [done[wk]])
-            gave_up = False
+            gave_up, repaired = False, 0
             if len(rs) == 1 and not prev:   # nothing to group: no call
                 outs, cost = [dict(id="new", title=rs[0]["title"], tasks=[1])], 0.0
             else:
                 def once():
                     out, cost = judge_call(system, OUTPUTS_SCHEMA, prompt)
-                    outs = out["outputs"]
-                    if sorted(i for o in outs for i in o["tasks"]) != list(range(1, len(rs) + 1)):
-                        raise RuntimeError("task numbers are not a partition")
+                    outs, repaired = repair_partition(out["outputs"], rs)
+                    if repaired > REPAIR_SHARE * len(rs):
+                        raise RuntimeError(f"task numbers are not a partition: {repaired} of {len(rs)} tasks missing, repeated or unknown")
                     used = [o["id"] for o in outs if o["id"] != "new"]
                     if any(i not in old_ids for i in used) or len(used) != len(set(used)):
                         raise RuntimeError(f"unknown or repeated output ids {used}")
-                    return outs, cost
+                    return outs, cost, repaired
                 try:
-                    outs, cost = with_retries(once, f"outputs for {wk}", f"outputs:{wk}|{sig}")
+                    outs, cost, repaired = with_retries(once, f"outputs for {wk}", f"outputs:{wk}|{sig}")
+                    if repaired:
+                        print(f"outputs: {wk}: {repaired} of {len(rs)} task numbers missing or repeated in the answer, repaired", flush=True)
                 except GaveUp as ex:   # each task its own output, marked failed
                     print(f"outputs: {ex}; each task of {wk} is its own output", flush=True)
                     outs, cost, gave_up = [dict(id="new", title=r_["title"], tasks=[i]) for i, r_ in enumerate(rs, 1)], 0.0, True
@@ -2946,7 +2982,7 @@ def step_outputs():
                 if o["id"] == "new":
                     counter += 1
                     o["id"] = f"O{counter:04d}"
-            rec = dict(week=wk, sig=sig, cost=cost, merged_by_link=fixes, **(judged_by() if cost else {}), **({"failed": True} if gave_up else {}),
+            rec = dict(week=wk, sig=sig, cost=cost, merged_by_link=fixes, **({"repaired_tasks": repaired} if repaired else {}), **(judged_by() if cost else {}), **({"failed": True} if gave_up else {}),
                        outputs=[dict(id=o["id"], title=o["title"], carried=o["id"] in old_ids,
                                      task_ids=[rs[i - 1]["task_id"] for i in sorted(o["tasks"])]) for o in outs])
             spent += cost

@@ -112,11 +112,47 @@ def out_dir(new=False):
         d = open(POINTER).read().strip()
         if os.path.isdir(d):
             return d
-    d = os.path.join(BASE, "analysis-" + dt.date.today().isoformat(), ALL)
+    name, n = "analysis-" + dt.date.today().isoformat(), 1
+    d = os.path.join(BASE, name, ALL)
+    while other_judge_models(d):   # judged with another judge model (an older study setting): its answers are not reused
+        n += 1
+        d = os.path.join(BASE, f"{name}-{n}", ALL)
     os.makedirs(os.path.join(d, "work"), exist_ok=True)
     with open(POINTER, "w") as fh:
         fh.write(d + "\n")
     return d
+
+
+JUDGE_FILES = ("judged_tasks.jsonl", "judged_subagent_tasks.jsonl", "judged_questions.jsonl", "outputs.jsonl",
+               "judged_lasting_stage1.jsonl", "judged_lasting_stage2.jsonl")   # pipeline.JUDGE_FILES, by name
+
+
+def same_model(a, b):
+    """The same model under Anthropic's and OpenRouter's names (claude-opus-5-5, anthropic/claude-opus-5.5)."""
+    norm = lambda m: str(m).split("/")[-1].replace(".", "-")   # noqa: E731
+    return norm(a) == norm(b)
+
+
+def other_judge_models(d):
+    """The main judge models whose answers are in results folder d but that study_config.json no longer names
+    (2026-12-03: a run judged by an older copy's Sonnet must not be continued with Opus). Human-time estimates from the
+    other models of the panel do not count."""
+    j = json.load(open(os.path.join(HERE, "study_config.json")))["judge"]
+    mine = [j.get("model"), j.get("openai_model"), j.get("openrouter_model")]
+    seen = set()
+    for f in JUDGE_FILES:
+        p = os.path.join(d, "work", f)
+        if not os.path.exists(p):
+            continue
+        for line in open(p):
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            m = r.get("model")
+            if m and r.get("question") != "human_time_model" and not any(same_model(m, x) for x in mine if x):
+                seen.add(m)
+    return sorted(seen)
 
 
 def zip_dir(out):
@@ -355,12 +391,43 @@ def estimate(args):
     last_day = (dt.date.fromisoformat(meta["until"]) - dt.timedelta(days=1)).isoformat()   # until is exclusive
     print(MSG_START)
     print(estimate_message(est, last_day, slack_none=not n_slack and bool(slack_threads(out)),
-                           low_memory=bool(mem and mem[0] < LOW_MEMORY_BYTES), tag=tag))
+                           low_memory=bool(mem and mem[0] < LOW_MEMORY_BYTES), tag=tag, newer=newer_copies()))
     print(MSG_END)
 
 
 MSG_START, MSG_END = "---- message for the participant ----", "---- end ----"   # the skill shows what is between, word for word
 KEY_NAME = "the API key your organisation gave you for this study"   # its name wherever a participant reads it (2026-12-01)
+
+
+def newer_copies():
+    """Other installed copies of this plugin that were installed or updated after the one running (Claude Code's
+    installed_plugins.json). 2026-12-03: a participant had a copy for all projects and a newer one for one project,
+    and the older one ran. [(scope in words, last updated)]; empty when there are none or the file cannot be read."""
+    here = os.path.realpath(HERE)
+    try:
+        base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+        installed = json.load(open(os.path.join(base, "plugins", "installed_plugins.json"))).get("plugins") or {}
+        for entries in installed.values():
+            entries = entries if isinstance(entries, list) else [entries]
+            mine = [e for e in entries if os.path.realpath(e.get("installPath") or "") == here]
+            if not mine:
+                continue
+            when = lambda e: str(e.get("lastUpdated") or e.get("installedAt") or "")   # noqa: E731
+            return [(("all your projects" if e.get("scope") == "user" else f"the project {e.get('projectPath') or ''}".strip()),
+                     when(e)[:10]) for e in entries
+                    if os.path.realpath(e.get("installPath") or "") != here and when(e) > when(mine[0])]
+    except (OSError, ValueError, AttributeError, TypeError):
+        pass
+    return []
+
+
+def newer_copy_message(newer):
+    """The warning at the top of the estimate message when a newer copy is installed."""
+    where = "; ".join(f"for {s}, updated {d}" for s, d in newer)
+    return (f"**A newer copy of this skill is installed on this machine** ({where}), but this session is running an "
+            "older one. Everyone in the study needs to run the newest version. Please answer **no** below, remove the "
+            f"older copy (in {AGENT_NAME}, run `/plugin`, open the installed plugins and uninstall the older "
+            "agent-logs-analysis), then start a new session and run the skill again.")
 
 
 def key_message(kit=None):
@@ -393,10 +460,10 @@ def span(lo, hi):
     return f"roughly {a} to {b}"
 
 
-def estimate_message(est, last_day, slack_none=False, low_memory=False, tag=False):
+def estimate_message(est, last_day, slack_none=False, low_memory=False, tag=False, newer=None):
     """What the participant reads before judging starts, fixed in code so that everyone sees the same words. est is
-    estimate.json; last_day is the window's last day."""
-    lines = []
+    estimate.json; last_day is the window's last day; newer: newer installed copies of the plugin (newer_copies)."""
+    lines = [newer_copy_message(newer)] if newer else []
     if est.get("test_days"):
         lines.append(f"This is a test run on the last {n_of(est['test_days'], 'day')} only, not the study's full window. Please do not share its results.")
     mc = est["text_mchars"]
