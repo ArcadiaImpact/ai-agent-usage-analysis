@@ -902,13 +902,15 @@ def went_wrong(leaves):
 def left_out_note(f):
     """The tasks tile's note on the session tasks left out of the page, with the task judge's reason for each kind."""
     lo = {k: n for k, n in f["left_out"].items() if n}
-    n = sum(lo.values())
-    if not n:
+    if not lo:
         return COPY["left_out_none"]
     why = COPY["left_out_why"]
     order = [k for k in why if k in lo] + sorted(k for k in lo if k not in why)
-    parts = [why.get(k, why["other"]).format(n=f"{lo[k]:,}") for k in order]
-    return COPY["left_out_note"].format(n=f"{n:,}", pct=pct(n / (n + f["tasks"])), all=f"{n + f['tasks']:,}", why=_and(parts))
+    task = lambda n: f"{n:,} task" + ("" if n == 1 else "s")   # noqa: E731
+    parts = [f"{task(lo[k])} {why.get(k, why['other'])[lo[k] != 1]}" for k in order]
+    first = COPY["left_out_first"].format(n=f"{lo[order[0]]:,}", task="task" if lo[order[0]] == 1 else "tasks",
+                                          was="was" if lo[order[0]] == 1 else "were", why=why.get(order[0], why["other"])[lo[order[0]] != 1])
+    return ", ".join([first] + parts[1:-1]) + (f", and {parts[-1]}" if len(parts) > 1 else "")
 
 
 def type_label(t):
@@ -972,14 +974,18 @@ COPY = dict(
           ("Completed", "An LLM judge reads the task’s own logs and marks it complete if its goal was reached: what was asked for ran, passed or was produced, a question was answered correctly, or you accepted the result or moved on to use it. A task whose work was finished in a later task also counts."),
           ("Intervention", "A follow-up message from you that an LLM judge classifies as correcting the work, redirecting it, verifying the work, or answering a question the agent asked you. Adding scope or the next piece of work, progress checks, go-aheads and thanks are not counted, and neither are messages from a script, a schedule or another agent."),
           ("Time horizon", "The task length at which agents complete a task without intervention 50% of the time. Task length is human-equivalent time, estimated by an LLM judge.")],
-    ctx_tiles=[("tasks logged this month", "Only tasks that fall under a task type in the taxonomy. {left_out_note}"),
+    ctx_tiles=[("tasks logged this month", "{left_out_note}"),
                ("time you spent this month with coding agents", "Estimated from the timing of your messages"),
                ("active time of all your agents working", "All main agents and their sub-agents")],
     # tasks the task judge gave no task type ("0"), left out of the page (pipeline.left_out), by its zero_reason (2026-12-03)
-    left_out_none="None of your tasks were left out.",
-    left_out_note="Another {n} ({pct} of all {all}) were left out of this page: {why}.",
-    left_out_why=dict(not_ai_rd="{n} not AI R&D or its supporting engineering", too_little_evidence="{n} with too little in the logs to tell what the work was",
-                      ai_rd_no_match="{n} AI R&D with no matching task type", other="{n} for another reason"),
+    # (one task, more than one): "7 tasks were left out of this analysis as they were not AI R&D, and 1 task because its
+    # work type was unclear" (the organiser, 2026-12-03)
+    left_out_none="None of your tasks were left out of this analysis",
+    left_out_first="{n} {task} {was} left out of this analysis {why}",
+    left_out_why=dict(not_ai_rd=("as it was not AI R&D", "as they were not AI R&D"),
+                      too_little_evidence=("because its work type was unclear", "because their work type was unclear"),
+                      ai_rd_no_match=("because no task type in the taxonomy fits it", "because no task type in the taxonomy fits them"),
+                      other=("for another reason", "for another reason")),
     tile_workdays=("agent workdays per researcher workday", "{runtime_hours} of agent runtime ÷ {workday_h} hours, per calendar day over {window_days} days, following OpenAI's definition"),
     tile_zero=("of tasks were completed with no interventions", "{zero_n} of your {iv_judged} tasks reviewed"),
     tile_horizon=("task length at a 50% chance of completion without interventions", "This is how long an LLM judge estimated the task would take a person without AI"),
