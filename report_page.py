@@ -57,9 +57,16 @@ def human_hours(r):
     return r.get("human_time_hours_geomean") or r.get("human_time_hours")
 
 
+def iv_known(r):
+    """The task's intervention counts are known: False where the judge gave up on its interventions question (refused
+    every time, say). Such a task is left out of every intervention measure (rates, the time horizon, interventions
+    per task) instead of counting as one with none (2026-12-03)."""
+    return not r.get("iv_given_up")
+
+
 def zero(r, kinds=INTERVENTIONS):
     """Completed with zero interventions: none of the person's follow-up messages counts as an intervention (IV_COUNT).
-    kinds=("correct", "redirect") gives the count comparable with OpenAI's."""
+    kinds=("correct", "redirect") gives the count comparable with OpenAI's. Callers leave out tasks not iv_known."""
     return done(r) and not sum(r.get(f"n_{IV_COUNT[k]}") or 0 for k in kinds)
 
 
@@ -76,7 +83,7 @@ def horizon(rs, length, kinds=INTERVENTIONS):
     outcome on the log of task length crosses 50% (the team analysis's time horizon, fitted to one person). length(r)
     gives a task's length in hours. No value when there are too few tasks, when every task had the same outcome, or
     when the fitted share does not fall as tasks get longer."""
-    pts = [(math.log(length(r)), 1.0 if zero(r, kinds) else 0.0) for r in rs if r.get("completion") and (length(r) or 0) > 0]
+    pts = [(math.log(length(r)), 1.0 if zero(r, kinds) else 0.0) for r in rs if r.get("completion") and iv_known(r) and (length(r) or 0) > 0]
     out = dict(n=len(pts), hours=None, inside=False)
     if len(pts) < 10 or len({y for _, y in pts}) < 2:
         return out
@@ -115,8 +122,9 @@ def starter(r):
 
 def outcome(rs):
     j = [r for r in rs if r.get("completion")]
-    return dict(n=len(rs), judged=len(j), done=sum(done(r) for r in j), clean=sum(clean(r) for r in j), zero=sum(zero(r) for r in j),
-                one_shot=sum(done(r) and not r.get("follow_ups") for r in j))
+    jk = [r for r in j if iv_known(r)]   # clean and zero are shares of iv_judged: tasks with unknown intervention counts are out
+    return dict(n=len(rs), judged=len(j), done=sum(done(r) for r in j), iv_judged=len(jk), iv_n=sum(iv_known(r) for r in rs),
+                clean=sum(clean(r) for r in jk), zero=sum(zero(r) for r in jk), one_shot=sum(done(r) and not r.get("follow_ups") for r in j))
 
 
 def uplift(rs):
@@ -129,7 +137,9 @@ def uplift(rs):
 def group(rs):
     est = [human_hours(r) for r in rs if human_hours(r)]
     up = uplift([r for r in rs if done(r)])
-    return dict(uplift_est=up["est_hours"], uplift_mine=up["human_hours"], agent_hours=sum(r["agent_min"] for r in rs) / 60, cost=sum(r["cost_usd"] for r in rs), out_tok=sum(r["output_tokens"] for r in rs),
+    return dict(uplift_est=up["est_hours"], uplift_mine=up["human_hours"], agent_hours=sum(r["agent_min"] for r in rs) / 60,
+                iv_agent_hours=sum(r["agent_min"] for r in rs if iv_known(r)) / 60,   # interventions per hour: known counts only
+                cost=sum(r["cost_usd"] for r in rs), out_tok=sum(r["output_tokens"] for r in rs),
                 est_median=statistics.median(est) if est else None, labels=counts(rs),
                 uplift=up["ratio"],   # as the headline: completed tasks that have a size
                 **outcome(rs))
@@ -408,6 +418,7 @@ def facts(rows, eps, agents, human_min, judge_cost=None, window_days=None, reaso
     for r in ses:
         by_model[r.get("model") or "unknown"] += r["cost_usd"]
     labels = counts(ses)
+    iv_agent_h = sum(r["agent_min"] for r in ses if iv_known(r)) / 60   # the corrections rate's hours: tasks whose counts are known
     main_h, sub_h = sum(e["main_h"] for e in eps), sum(e["sub_h"] for e in eps)
     turn_cost = sum(e["cost"] for e in eps)
 
@@ -435,7 +446,7 @@ def facts(rows, eps, agents, human_min, judge_cost=None, window_days=None, reaso
                  for r in sorted(with_est, key=lambda r: -human_hours(r))[:5]],
         labels=labels, labelled=sum(labels[k] for k, _ in LABELS),
         why=why(ses, reasons),
-        corrections_per_agent_hour=(labels["correct"] + labels["redirect"]) / agent_h if agent_h else None,
+        corrections_per_agent_hour=(labels["correct"] + labels["redirect"]) / iv_agent_h if iv_agent_h else None,
         cost=cost, cost_per_done=cost / sum(done(r) for r in ses) if any(done(r) for r in ses) else None,
         cost_per_est_hour=sum(r["cost_usd"] for r in with_est) / sum(est) if est else None,
         top_share=sum(top) / cost if cost else None, top_n=len(top),
@@ -781,9 +792,11 @@ def kinds_table(f, titles=False, check=False):
     # no Completed column (removed 2026-12-01): the section's opening sentence gives how many tasks were completed
     def cells(g):
         n, bar = mix(g["labels"])
-        per_h = f". {n / g['agent_hours']:.1f} per hour of agent active time" if g["agent_hours"] else ""
+        per_h = f". {n / g['iv_agent_hours']:.1f} per hour of agent active time" if g.get("iv_agent_hours") else ""
         chk = f"<td>{hrs(g.get('uplift_est'))}</td><td>{hrs(g.get('uplift_mine'))}</td>" if check else ""   # the ratio's two sides
-        return (f"<td>{g['n']:,}</td><td>{hrs(g['agent_hours'])}</td><td>{times(g.get('uplift'))}</td>{chk}<td data-tip='{n:,} interventions over {g['n']:,} tasks{per_h}'>{n / max(g['n'], 1):.1f}</td><td>{bar}</td>")
+        m = g.get("iv_n", g["n"])   # tasks whose intervention counts are known (iv_known)
+        per_task = f"{n / m:.1f}" if m else "n/a"
+        return (f"<td>{g['n']:,}</td><td>{hrs(g['agent_hours'])}</td><td>{times(g.get('uplift'))}</td>{chk}<td data-tip='{n:,} interventions over {m:,} tasks{per_h}'>{per_task}</td><td>{bar}</td>")
     rows = []
     for i, b in enumerate(f["buckets"]):
         name = UNCLASSIFIED if b["name"] == "None" else b["name"]
@@ -951,7 +964,7 @@ COPY = dict(
                ("time you spent this month with coding agents", "Estimated from the timing of your messages"),
                ("active time of all your agents working", "All main agents and their sub-agents")],
     tile_workdays=("agent workdays per researcher workday", "{runtime_hours} of agent runtime ÷ {workday_h} hours, per calendar day over {window_days} days, following OpenAI's definition"),
-    tile_zero=("of tasks were completed with no interventions", "{zero_n} of your {judged} tasks reviewed"),
+    tile_zero=("of tasks were completed with no interventions", "{zero_n} of your {iv_judged} tasks reviewed"),
     tile_horizon=("task length at a 50% chance of completion without interventions", "This is how long an LLM judge estimated the task would take a person without AI"),
     tile_uplift=("estimated labour uplift on completed tasks", "An LLM judge estimated that a human would take {up_done_est_long} to do your completed tasks without AI. You spent roughly {up_done_human_long} working on those same tasks with agents. Dividing the two estimates gives the {up_done_x} figure."),
     tile_uplift_none="Your logs do not have completed tasks with a size estimate yet, so there is no figure to show.",
@@ -1166,8 +1179,8 @@ def page(f, files=None, not_shared=(), closing="", where="the share folder", ban
         workdays=f"{f['workdays']:.2f}" if f["workdays"] is not None else "n/a", workday_h=WORKDAY_H, active_days=f["active_days"],
         runtime_hours=hrs(f["runtime_hours"]), window_days=f["window_days"],
         tasks=f"{f['tasks']:,}", sessions=f"{f['sessions']:,}", judged=f"{a['judged']:,}",
-        clean=share(a["clean"], a["judged"]), done=share(a["done"], a["judged"]), one_shot=share(a["one_shot"], a["judged"]),
-        zero=share(a["zero"], a["judged"]), zero_n=f"{a['zero']:,}", done_n=f"{a['done']:,}", unjudged=f"{a['n'] - a['judged']:,}", hz_agent=span(f["horizon_agent"]), hz_est=span(f["horizon_est"]),
+        clean=share(a["clean"], a["iv_judged"]), done=share(a["done"], a["judged"]), one_shot=share(a["one_shot"], a["judged"]),
+        zero=share(a["zero"], a["iv_judged"]), iv_judged=f"{a['iv_judged']:,}", zero_n=f"{a['zero']:,}", done_n=f"{a['done']:,}", unjudged=f"{a['n'] - a['judged']:,}", hz_agent=span(f["horizon_agent"]), hz_est=span(f["horizon_est"]),
         hz_n=f"{f['horizon_agent']['n']:,}",
         est_hours=hrs(f["est_hours"]) if f["est_tasks"] else "n/a", est_median=hrs(f["est_median"]),
         **{f"up_{k}{name}": fmt(f[f"uplift_{k}"][field]) for k in ("done", "all")
@@ -1331,7 +1344,7 @@ def headlines(f):
             f"{share(a['done'], a['judged'])} of the {a['judged']:,} judged tasks completed",
             f"{hrs(f['human_hours'])} of the person's active time, {hrs(f['agent_hours'])} of agent active time",
             f"{f['workdays']:.2f} " + COPY["tile_workdays"][0] if f["workdays"] is not None else "agent workdays: n/a",
-            f"{share(a['zero'], a['judged'])} " + COPY["tile_zero"][0],
+            f"{share(a['zero'], a['iv_judged'])} " + COPY["tile_zero"][0],
             f"{span(f['horizon_est'])}: " + COPY["tile_horizon"][0],
             f"{times(f['uplift_done']['ratio'])} " + COPY["tile_uplift"][0],
             f"{usd(f['cost'])} of usage at API list prices"]

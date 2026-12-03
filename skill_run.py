@@ -91,7 +91,8 @@ def judge_factors(model):
 # 4.3 M characters in 8.4 min), up to about 5 min on a heavy one with many sub-agent runs (test 4, scaled from 10 calls)
 MIN_PER_MCHAR, MIN_FLOOR = (1.5, 5.0), 2
 ALL = "all_outputs"   # inside analysis-<date>/: everything the skill writes except the zip to upload
-CLOSING = ("You'll receive an upload link by email. Upload only the zip file (its name starts with `share-`). It holds the "
+CLOSING = ("To share, go back to this study's web interface to find the upload field, and upload only the zip file "
+           "there (its name starts with `share-`). It holds the "
            "`share` folder and nothing else, and sits next to the `all_outputs` folder, where everything else stays on your machine.")
 
 
@@ -599,10 +600,15 @@ def joined(pl):
     auto = pl.autonomy()   # completed session tasks only: {level, finished_later}
     q, iv = collections.defaultdict(dict), {}
     typed = pl.all_typed_ks()   # per task, the messages whose turn the person started: only these count (2026-11-27)
-    for x in pl.jl(pl.QUESTIONS):
-        q[x["task_id"]][x["question"]] = x["value"]
+    gave_up = collections.defaultdict(set)   # per task, the questions whose latest answer the judge gave up on
+    for x in pl.jl(pl.QUESTIONS):   # the latest answer per task and question
+        q[x["task_id"]][x["question"]] = None if pl.given_up(x) else x["value"]
+        if x.get("failed"):
+            gave_up[x["task_id"]].add(x["question"])
+        else:
+            gave_up[x["task_id"]].discard(x["question"])
         if x["question"] == "interventions":
-            iv[x["task_id"]] = x
+            iv[x["task_id"]] = None if x.get("failed") else x   # given up: the counts are unknown (None), not zero
     ids = lambda xs: "|".join(i for i in xs or [] if re.fullmatch(ID, str(i)) and i in kept)   # noqa: E731  ids of tasks in the rows only, whatever the judge wrote
     kinds = lambda xs: artefact_kinds(xs, pl.ARTEFACTS)   # noqa: E731  allowed artefact kinds only, whatever the judge wrote
     subcats = dict(re.findall(r"^### (\d\.\d+) ([^:\n]+)", pl.taxonomy_text(), re.M))   # the taxonomy's middle level: code -> short name
@@ -610,6 +616,9 @@ def joined(pl):
         r["source"] = share_bundle.source_of(r["session"])   # a Codex run launched from Claude Code stays with its session
         t, v, x = r["task_id"], last.get(r["task_id"]) or {}, iv.get(r["task_id"])
         r["subcat_name"] = subcats.get(r.get("subcat") or "", "").strip() or None   # for the report page; not a share column
+        # for the report page; not a share column (the share's n_ columns are empty for such a task): the judge gave up
+        # on the interventions question, so the task is left out of every intervention measure, not counted as clean
+        r["iv_given_up"] = "interventions" in gave_up[t]
         labels = collections.Counter(i.get("label") for i in x.get("items") or [] if i.get("k") in typed.get(t, ())) if x else {}
         r.update(completion=comp.get(t), completed_in_own_logs=v.get("completed"), finished_later_kind=v.get("finished_later_kind"),
                  autonomy=(auto.get(t) or {}).get("level"), interventions=q[t].get("interventions"), human_time_hours=q[t].get("human_time"),

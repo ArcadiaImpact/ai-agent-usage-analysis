@@ -38,7 +38,7 @@ share with us. Taking part is voluntary, and nothing reaches us unless you uploa
    will take and what it will cost. Your final yes starts it.
 4. **Read your report.** When the analysis finishes, `report.html` opens in your browser. It is for you only.
 5. **Decide whether to share.** The skill shows you where the zip file is and what is in it. Open it and look before
-   sharing. You'll receive an upload link by email; upload only the zip.
+   sharing. To share, go back to this study's web interface to find the upload field, and upload only the zip there.
 
 **Time:** a few minutes of your attention. The analysis runs on its own, from a few minutes to a few hours depending
 on how much you use coding agents. You don't need to watch it, but the machine must stay on and awake, with the

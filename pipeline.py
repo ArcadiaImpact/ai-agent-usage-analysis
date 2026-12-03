@@ -1881,10 +1881,13 @@ def openai_interventions():
     interventions question), plus the corrections and redirects that open later tasks before the task's work was
     finished (interventions_until_finished, counted like the others for now), plus the later corrections the outcome
     judge found after it was finished. Each message counts for one task only. Only messages the person typed count
-    (2026-11-27): the in-task count is recomputed from the stored labels, so earlier records count the same way."""
-    iv = {t: c["value"] for t, c in intervention_counts().items()}
+    (2026-11-27): the in-task count is recomputed from the stored labels, so earlier records count the same way.
+    None where the judge gave up on the interventions question: the count is unknown, not zero."""
+    counts = intervention_counts()
+    iv = {t: c["value"] for t, c in counts.items()}
     last = lasting_verdicts()
-    return {r["task_id"]: (iv.get(r["task_id"]) or 0) + ((last.get(r["task_id"]) or {}).get("interventions_until_finished") or 0)
+    return {r["task_id"]: None if (counts.get(r["task_id"]) or {}).get("failed") else
+            (iv.get(r["task_id"]) or 0) + ((last.get(r["task_id"]) or {}).get("interventions_until_finished") or 0)
             + ((last.get(r["task_id"]) or {}).get("later_corrections") or 0) for r in jl(TASKS)}
 
 
@@ -1893,8 +1896,9 @@ def human_hours(kind="session"):
     totals. kind="subagent" is a separate measure, never added to the totals: the launching session task's estimate
     already covers the work it delegated (2026-11-26); it shows how much work was delegated to sub-agents."""
     kinds = {r["task_id"]: r["kind"] for r in jl(TASKS)}
-    return {x["task_id"]: x["value"] for x in jl(QUESTIONS)
-            if x.get("question") == "human_time" and x.get("value") is not None and kinds.get(x["task_id"]) == kind}
+    latest = {x["task_id"]: None if given_up(x) else x["value"] for x in jl(QUESTIONS)
+              if x.get("question") == "human_time" and kinds.get(x["task_id"]) == kind}
+    return {t: h for t, h in latest.items() if real([h])}   # given up: no estimate, not zero hours
 
 
 def subagent_hours_check():
@@ -1922,7 +1926,7 @@ def autonomy(completed_only=True, later=True):
     outcome judge found completed (later=True: also those whose work finished in a later task, marked finished_later,
     since their level comes from their own turns and misses the corrections that opened the later tasks; report them
     as their own category). completed_only=False: every task asked, sub-agent tasks included (5 by definition)."""
-    lv = {x["task_id"]: x["value"] for x in jl(QUESTIONS) if x.get("question") == "autonomy"}
+    lv = {x["task_id"]: None if given_up(x) else x["value"] for x in jl(QUESTIONS) if x.get("question") == "autonomy"}   # given up: level None, not 0
     if not completed_only:
         return {t: dict(level=a, finished_later=False) for t, a in lv.items()}
     own, incl = completion_answers(False), completion_answers(later)
@@ -2226,8 +2230,8 @@ def intervention_counts(path=None, typed=None):
     for x in jl(path or QUESTIONS):
         if x.get("question") != "interventions":
             continue
-        if x.get("failed") or x.get("value") is None:
-            out[x["task_id"]] = dict(value=None, value_incl_runner_up=None, value_all=None)
+        if x.get("failed") or x.get("value") is None:   # failed: the count is unknown, not zero (given_up)
+            out[x["task_id"]] = dict(value=None, value_incl_runner_up=None, value_all=None, failed=bool(x.get("failed")))
             continue
         out[x["task_id"]] = intervention_extras(x.get("items") or [], typed.get(x["task_id"], set()))
     return out
@@ -2419,18 +2423,34 @@ def human_time_panel():
     return list(dict.fromkeys([judge_model()] + [m for m in extra or [] if judge_api.provider_of_model(m) == mine]))
 
 
+def given_up(x):
+    """A judge record with no usable answer: the judge gave up on it (failed: every attempt was refused or failed, so
+    its value is None) or it holds no value. Such an answer is missing, not zero: every count, sum and mean leaves it
+    out (2026-12-03: an external run's task about model reasoning had several questions refused by the API every
+    time; the given-up answers reached geomean as None and the report crashed)."""
+    return bool(x.get("failed")) or x.get("value") is None
+
+
+def real(xs):
+    """The real numbers among xs: missing answers (None, given up), NaN, infinity and true/false left out."""
+    return [x for x in xs if isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)]
+
+
 def human_time_estimates():
-    """Task id -> {model: hours}, for the models of the panel (the latest answer per task and model)."""
+    """Task id -> {model: hours}, for the models of the panel (the latest answer per task and model). A model whose
+    answer was given up is left out for that task; a task with no usable answer from any model is not in the dict."""
     panel, out = set(human_time_panel()), collections.defaultdict(dict)
     for x in jl(QUESTIONS):
         m = x.get("model") or judge_model()
         if x.get("question") in ("human_time", OTHER_MODEL) and m in panel:
-            out[x["task_id"]][m] = x["value"]
-    return out
+            out[x["task_id"]][m] = None if given_up(x) else x["value"]   # a later given-up answer replaces an earlier one too
+    return {t: ms for t, ms in ((t, {m: h for m, h in ms.items() if real([h]) and h > 0}) for t, ms in out.items()) if ms}
 
 
 def geomean(xs):
-    """Geometric mean (DECISIONS.md, 2026-11-19: human time is reported as the geometric mean over the models)."""
+    """Geometric mean (DECISIONS.md, 2026-11-19: human time is reported as the geometric mean over the models), over
+    the positive real numbers in xs (missing answers left out); None when there are none."""
+    xs = [x for x in real(xs) if x > 0]
     return math.exp(sum(math.log(x) for x in xs) / len(xs)) if xs else None
 
 
