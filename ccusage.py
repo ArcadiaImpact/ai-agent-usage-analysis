@@ -13,7 +13,7 @@ Standard library only. The judge calls headless Claude Code (`claude -p`) on
 your own plan, with no session persistence, so it leaves no transcripts.
 """
 import argparse, bisect, collections, concurrent.futures as cf, datetime as dt, glob, hashlib, itertools
-import json, os, random, re, shutil, subprocess, sys
+import functools, json, os, random, re, shlex, shutil, subprocess, sys
 
 KIT_VERSION = "1.7.0-dev"
 SCHEMA_VERSION = 5
@@ -527,6 +527,160 @@ def roots():
     return out
 
 
+HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+REDIRECT = re.compile(r"(?:>>?|\btee(?:\s+-a)?)\s*(['\"]?)([^\s'\";&|<>]+)\1")
+SHELL_PREFIX = {"nohup", "env", "time", "setsid", "exec", "sudo", "command", "caffeinate", "nice", "stdbuf", "timeout",
+                "gtimeout", "unbuffer", "do", "then", "else", "if", "while", "until", "!", "{", "(", "builtin"}
+SHELL_RUNNER = {"xargs", "parallel", "tmux", "screen", "watch"}
+SCRIPT_RUNNER = {"bash", "sh", "zsh", "source", ".", "dash"}
+NOT_RUNNING = {"chmod", "chown", "cat", "ls", "echo", "printf", "grep", "rg", "sed", "awk", "head", "tail", "less", "wc",
+               "cp", "mv", "rm", "ln", "touch", "git", "diff", "stat", "file", "vi", "vim", "nano", "code", "open", "test",
+               "[", "[[", "shellcheck", "tee", "sort", "readlink", "realpath", "dirname", "basename", "md5sum", "sha256sum"}
+CODEX_SCRIPTS = None   # names of scripts the Claude Code logs show being written with `codex exec` in them
+
+
+def _split_heredocs(cmd):
+    """A Bash command without its heredoc bodies, and the (target file, body) of each heredoc."""
+    out, docs, ls, i = [], [], cmd.split("\n"), 0
+    while i < len(ls):
+        out.append(ls[i])
+        m = HEREDOC.search(ls[i])
+        if m:
+            body, i = [], i + 1
+            while i < len(ls) and ls[i].strip() != m.group(2):
+                body.append(ls[i]); i += 1
+            t = REDIRECT.search(ls[i - len(body) - 1])
+            docs.append((t.group(2) if t else None, "\n".join(body)))
+        i += 1
+    return "\n".join(out), docs
+
+
+def _segments(cmd):
+    """Simple commands of a Bash command line, as token lists (heredoc bodies and comments dropped)."""
+    lines_ = [re.sub(r"(^|\s)#.*$", "", l) for l in _split_heredocs(cmd)[0].split("\n")]   # comments, line by line
+    text = " ; ".join(lines_)
+    try:
+        lx = shlex.shlex(text, posix=True, punctuation_chars=True)
+        lx.whitespace_split, lx.commenters = True, ""
+        toks = list(lx)
+    except ValueError:
+        toks = text.split()
+    seg = []
+    for t in toks:
+        if t in (";", "&&", "||", "|", "&", ";;", "(", ")", "()", "|&"):
+            if seg:
+                yield seg
+            seg = []
+        else:
+            seg.append(t)
+    if seg:
+        yield seg
+
+
+def codex_scripts():
+    """Scripts that run `codex exec`: written in the Claude Code logs by the Write or Edit tool or by a Bash heredoc or
+    redirect whose text holds `codex exec` (a wrapper such as run_codex.sh for parallel builders). Matched by file
+    name. Found once per run, across all sessions: a script written in one session is often run from another."""
+    global CODEX_SCRIPTS
+    if CODEX_SCRIPTS is not None:
+        return CODEX_SCRIPTS
+    CODEX_SCRIPTS = set()
+    base = os.path.join(os.path.abspath(os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude")), "projects")
+    for f in glob.glob(os.path.join(base, "**", "*.jsonl"), recursive=True):
+        with open(f, errors="replace") as fh:
+            for line in fh:
+                if "codex exec" not in line:
+                    continue
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                c = (r.get("message") or {}).get("content") if isinstance(r, dict) else None
+                for b in c if isinstance(c, list) else []:
+                    if not (isinstance(b, dict) and b.get("type") == "tool_use"):
+                        continue
+                    inp = b.get("input") or {}
+                    if b.get("name") in ("Write", "Edit", "MultiEdit"):
+                        body = "\n".join(str(inp.get(k) or "") for k in ("content", "new_string")) + \
+                            "\n".join(str(e.get("new_string") or "") for e in inp.get("edits") or [] if isinstance(e, dict))
+                        if _script_launches(str(inp.get("file_path") or ""), body):
+                            CODEX_SCRIPTS.add(os.path.basename(str(inp.get("file_path") or "")))
+                    elif b.get("name") == "Bash":
+                        cmd = str(inp.get("command") or "")
+                        main, docs = _split_heredocs(cmd)
+                        CODEX_SCRIPTS.update(os.path.basename(t) for t, body in docs if t and _script_launches(t, body))
+                        for line_ in main.split("\n"):   # echo '... codex exec ...' > run.sh
+                            if "codex exec" in line_ and re.match(r"^\s*(echo|printf|cat)\b", line_) \
+                                    and not launches_codex(line_, scripts=()):
+                                CODEX_SCRIPTS.update(os.path.basename(m.group(2)) for m in REDIRECT.finditer(line_))
+    CODEX_SCRIPTS = {n for n in CODEX_SCRIPTS if n and n != "null" and os.path.splitext(n)[1] in ("", ".sh", ".bash", ".zsh", ".py")}
+    return CODEX_SCRIPTS
+
+
+def _script_launches(path, body):
+    """Whether a script's text starts `codex exec`, not just names it (a monitor that greps for it, a prompt about it)."""
+    if path.endswith(".py"):
+        return bool(re.search(r"""['"]codex['"]\s*,\s*['"](?:exec|e)['"]""", body)) or \
+            ("codex exec" in body and bool(re.search(r"subprocess|os\.system|os\.popen", body)))
+    return "codex exec" in body and launches_codex(body, scripts=())
+
+
+@functools.lru_cache(maxsize=4096)
+def _launches(cmd, scripts):
+    for seg in _segments(cmd):
+        if _seg_launches(seg, scripts):
+            return True
+    return False
+
+
+def _seg_launches(seg, scripts, depth=0):
+    i = 0
+    while i < len(seg):   # leading VAR=value and wrappers such as nohup, timeout 600, env -i
+        t = seg[i]
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t) or t.startswith("-") or t in SHELL_PREFIX \
+                or (i and seg[i - 1] in ("timeout", "gtimeout") and re.match(r"^[0-9.]+[smhd]?$", t)) \
+                or (i and seg[i - 1] == "-n" and re.match(r"^-?[0-9]+$", t)):
+            i += 1
+        else:
+            break
+    seg = seg[i:]
+    if not seg:
+        return False
+    prog = os.path.basename(seg[0])
+    if prog in ("npx", "bunx", "pnpx") and len(seg) > 1 and "codex" in seg[1]:
+        seg, prog = seg[1:], "codex"
+    if prog == "codex":
+        return ("exec" in seg[1:] or "e" in seg[1:2]) and not {"--help", "-h", "--version", "-V"} & set(seg)
+    if prog in SCRIPT_RUNNER:
+        k = next((k for k, t in enumerate(seg[1:], 1) if re.match(r"^-[a-z]*c[a-z]*$", t)), None)   # -c, -ic, -lc
+        if k is not None:
+            return k + 1 < len(seg) and depth < 3 and _launches(seg[k + 1], scripts)
+        if "-n" in seg[1:]:
+            return False   # bash -n: a syntax check, runs nothing
+        script = next((t for t in seg[1:] if not t.startswith("-")), "")
+        return os.path.basename(script) in scripts
+    rest = seg[1:]
+    if prog not in ("echo", "printf") and any(os.path.basename(t) == "codex" and "exec" in rest[k + 1:] for k, t in enumerate(rest)) \
+            and not {"--help", "-h", "--version"} & set(rest):
+        return True   # a wrapper that runs its arguments: noapi.sh codex exec ..., xargs codex exec, parallel ...
+    if prog in SHELL_RUNNER and depth < 3 and any(" " in t and _launches(t, scripts) for t in rest):
+        return True
+    # a launcher script, run directly or handed to another program that runs it (detach.sh final_a final.sh a)
+    return prog in scripts or (prog not in NOT_RUNNING and any(os.path.basename(t) in scripts for t in rest))
+
+
+def launches_codex(cmd, scripts=None):
+    """Whether a Bash command starts a `codex exec` run, directly (also behind nohup, timeout, env, npx, bash -c, xargs)
+    or through a script that runs it (codex_scripts). Until 2026-12-04 any command holding the words "codex exec" counted,
+    which also took in `ps | grep "codex exec"` checks and heredocs that write wrapper scripts, and missed the wrapper
+    scripts themselves (reported by Sid Baines)."""
+    cmd = str(cmd or "")
+    scripts = frozenset(codex_scripts() if scripts is None else scripts)
+    if "codex" not in cmd and not any(sc in cmd for sc in scripts):
+        return False
+    return _launches(cmd, scripts)
+
+
 EXTRA_SUBS = {}   # Claude Code session id -> `codex exec` runs it launched (and their spawned agents), as sub-agent files
 
 
@@ -535,11 +689,12 @@ def link_codex_exec(ca, codex_dir, cc_root, codex_root):
     Code agent becomes a sub-agent of that agent's session (work/codex_exec/<session>/), with the launching agent as its
     parent; the others become sessions of their own, started by a script (turnOrigin sdk). The logs hold no id linking
     the two tools, so the match is by time, as in analysis/maintainer/refresh/codex_exec_attach.py: a run belongs to the
-    latest Bash call running `codex exec` that started before it, if it started before that call's result (+5 s) or
+    latest Bash call that launches `codex exec` (launches_codex: directly or through a wrapper script) that started before it, if it started before that call's result (+5 s) or
     within 120 s of the call (background launches return at once)."""
     exec_dir = os.path.join(WORK, "codex_exec")
     shutil.rmtree(exec_dir, ignore_errors=True)
     calls = []   # [start, end, session id, launching sub-agent id or None]
+    scripts = codex_scripts()
     for f in glob.glob(os.path.join(cc_root, "**", "*.jsonl"), recursive=True):
         if os.path.basename(f).startswith("journal"):
             continue
@@ -548,7 +703,8 @@ def link_codex_exec(ca, codex_dir, cc_root, codex_root):
         pending = {}
         with open(f, errors="replace") as fh:
             for line in fh:
-                if "codex exec" not in line and not (pending and "tool_result" in line):
+                if "codex" not in line and not (scripts and any(sc in line for sc in scripts)) \
+                        and not (pending and "tool_result" in line):
                     continue
                 try:
                     r = json.loads(line)
@@ -561,7 +717,7 @@ def link_codex_exec(ca, codex_dir, cc_root, codex_root):
                     if not isinstance(b, dict):
                         continue
                     if b.get("type") == "tool_use" and b.get("name") == "Bash" and \
-                            "codex exec" in str((b.get("input") or {}).get("command", "")):
+                            launches_codex((b.get("input") or {}).get("command", "")):
                         pending[b.get("id")] = len(calls)
                         calls.append([P(r["timestamp"]), None, sid, str(r["agentId"]) if in_sub and r.get("agentId") else None])
                     elif b.get("type") == "tool_result" and b.get("tool_use_id") in pending:
@@ -863,7 +1019,7 @@ def load_session(path, lo, hi, seen=None, n0=(0, 0)):
                 for b in c if isinstance(c, list) else []:
                     if isinstance(b, dict) and b.get("type") == "tool_use":
                         stools[b.get("name")] += 1
-                        cx += b.get("name") == "Bash" and "codex exec" in str((b.get("input") or {}).get("command", ""))
+                        cx += b.get("name") == "Bash" and launches_codex((b.get("input") or {}).get("command", ""))
         if ts:
             sm, st = marks_and_tools(srecs)
             split, sspans = classify_window(min(ts), max(ts), sm, st)
@@ -941,7 +1097,7 @@ def load_session(path, lo, hi, seen=None, n0=(0, 0)):
             tool_counts=dict(tools), bash=cmds, edited=edited, tool_errors=sum(e["errors"] for e in turn),
             models=model_mix(turn),
             subagents=len(ep_subs), agent_tail=tail(last_txt, 400),
-            codex_exec_launches=(cx_n := sum(n == "Bash" and "codex exec" in str(a) for e in turn for n, a in e["tools"])
+            codex_exec_launches=(cx_n := sum(n == "Bash" and launches_codex(a) for e in turn for n, a in e["tools"])
                                  + sum(s["codex_exec_launches"] for s in ep_subs)),
             codex_exec_unlogged=max(0, cx_n - sum(s["codex_kind"] == "exec" for s in ep_subs)),
             timing="turn_duration" if timed else "gap_rule",
