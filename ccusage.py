@@ -529,6 +529,7 @@ def roots():
 
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 REDIRECT = re.compile(r"(?:>>?|\btee(?:\s+-a)?)\s*(['\"]?)([^\s'\";&|<>]+)\1")
+CODEX_ARGV = re.compile(r"""codex\\?['"]\s*,\s*\\?['"](?:exec|e)\\?['"]""")   # ["codex", "exec", ...] in a Python script, also JSON-escaped
 SHELL_PREFIX = {"nohup", "env", "time", "setsid", "exec", "sudo", "command", "caffeinate", "nice", "stdbuf", "timeout",
                 "gtimeout", "unbuffer", "do", "then", "else", "if", "while", "until", "!", "{", "(", "builtin"}
 SHELL_RUNNER = {"xargs", "parallel", "tmux", "screen", "watch"}
@@ -589,7 +590,7 @@ def codex_scripts():
     for f in glob.glob(os.path.join(base, "**", "*.jsonl"), recursive=True):
         with open(f, errors="replace") as fh:
             for line in fh:
-                if "codex exec" not in line:
+                if "codex exec" not in line and not CODEX_ARGV.search(line):
                     continue
                 try:
                     r = json.loads(line)
@@ -620,7 +621,7 @@ def codex_scripts():
 def _script_launches(path, body):
     """Whether a script's text starts `codex exec`, not just names it (a monitor that greps for it, a prompt about it)."""
     if path.endswith(".py"):
-        return bool(re.search(r"""['"]codex['"]\s*,\s*['"](?:exec|e)['"]""", body)) or \
+        return bool(CODEX_ARGV.search(body)) or \
             ("codex exec" in body and bool(re.search(r"subprocess|os\.system|os\.popen", body)))
     return "codex exec" in body and launches_codex(body, scripts=())
 

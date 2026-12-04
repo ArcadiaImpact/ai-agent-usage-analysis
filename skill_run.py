@@ -339,7 +339,19 @@ def duration(minutes):
     return f"{h:g} hours"
 
 
+def until_date(text):
+    """estimate --until: a date, no later than tomorrow (UTC), since the window ends at 00:00 that day."""
+    try:
+        until = dt.date.fromisoformat(text)
+    except ValueError:
+        raise SystemExit(f"estimate: --until {text!r} is not a date (YYYY-MM-DD)")
+    if until > dt.datetime.now(dt.timezone.utc).date() + dt.timedelta(days=1):
+        raise SystemExit(f"estimate: --until {text} is in the future")
+    return until
+
+
 def estimate(args):
+    until = getattr(args, "until", None) and until_date(args.until)   # checked before anything is read or reset
     out = None if args.resume else out_dir()
     if out and slack_this_session(out):
         print(f"estimate: keeping the results folder with the Slack threads collected in this session")
@@ -359,9 +371,6 @@ def estimate(args):
         cc.CFG["window"]["days"] = args.days
         print(f"estimate: TEST RUN on the last {args.days} day(s) only, not the study's 30. Do not share its results.")
     if args.until:   # a rerun on a past window: its end and the cutoff are both fixed, so reruns read the same records
-        until = dt.date.fromisoformat(args.until)
-        if until > dt.datetime.now(dt.timezone.utc).date() + dt.timedelta(days=1):
-            raise SystemExit(f"estimate: --until {args.until} is in the future")
         cc.CFG["window"]["until"] = until.isoformat()
         cc.PIN_CUTOFF = dt.datetime.combine(until, dt.time(), dt.timezone.utc)
         print(f"estimate: window ends {until} 00:00 UTC (its last day is {until - dt.timedelta(days=1)}); "
