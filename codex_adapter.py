@@ -5,7 +5,7 @@
   python3 codex_adapter.py --census <codex_dir>          # counts only, writes nothing
 
 <codex_dir> is a Codex sessions tree (~/.codex/sessions, or <participant>/codex in the team mirror): any depth of
-folders holding rollout-*.jsonl, one file per thread. <out_projects_dir> gets the layout Claude Code uses:
+folders holding rollout-*.jsonl or rollout-*.jsonl.zst (compressed), one file per thread. <out_projects_dir> gets the layout Claude Code uses:
 
   <out>/codex-<cwd slug>/x<hash>-<thread id>.jsonl                      one interactive Codex thread = one session
   <out>/codex-<cwd slug>/x<hash>-<thread id>/subagents/agent-<id>.jsonl its spawned agents (any depth, attached to the root)
@@ -48,7 +48,7 @@ of their own; their threads idle for most of their life, so timing them would in
 handled by ccusage.link_codex_exec: attached to the Claude Code agent that launched them, or kept as sessions started by
 a script. CCUSAGE_LEGACY_EPISODES=1 restores the defaults above for exec runs.
 """
-import argparse, collections, glob, hashlib, json, os, re, sys
+import argparse, collections, glob, hashlib, io, json, os, re, subprocess, sys
 
 TOOL_NAME = {"exec": "Bash", "exec_command": "Bash", "wait": "Bash", "sleep": "Bash", "write_stdin": "Bash", "apply_patch": "Edit",
              "request_user_input": "AskUserQuestion", "request_user_input_async": "AskUserQuestion",
@@ -58,8 +58,41 @@ BROWSER_CTX = re.compile(r"^\s*<in-app-browser-context\b.*?</in-app-browser-cont
 REPLY = re.compile(r"^\s*<send_user_message_question_reply>(.*?)</send_user_message_question_reply>\s*$", re.S)
 
 
+UNREADABLE = set()   # compressed logs this machine could not unpack: counted in the stats and census, never silent
+
+
+def open_log(path):
+    """A Codex log as text. Codex compresses older logs to rollout-*.jsonl.zst (seen from 2026-11-09; until 2026-12-04
+    the kit read only .jsonl and skipped them without a word). Unpacked with Python 3.14's compression.zstd, else the
+    zstandard package, else the zstd command; None when none of them is there."""
+    if not path.endswith(".zst"):
+        return open(path, errors="replace")
+    try:
+        from compression import zstd
+        return zstd.open(path, "rt", errors="replace")
+    except ImportError:
+        pass
+    try:
+        import zstandard
+        return io.TextIOWrapper(zstandard.ZstdDecompressor().stream_reader(open(path, "rb"), closefd=True), errors="replace")
+    except ImportError:
+        pass
+    try:
+        out = subprocess.run(["zstd", "-dcq", path], capture_output=True, check=True).stdout
+        return io.StringIO(out.decode(errors="replace"))
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
 def lines(path):
-    with open(path, errors="replace") as fh:
+    fh = open_log(path)
+    if fh is None:
+        if not UNREADABLE:   # once; the count is in the stats and the census
+            print(f"codex: cannot unpack compressed logs such as {path}: install the zstd command or the zstandard "
+                  "package, or use Python 3.14+", file=sys.stderr)
+        UNREADABLE.add(path)
+        return
+    with fh:
         for l in fh:
             try:
                 o = json.loads(l)
@@ -357,8 +390,13 @@ def slug(cwd):
 
 
 def scan(codex_dir):
-    metas = [m for m in (meta_of(f) for f in sorted(glob.glob(os.path.join(codex_dir, "**", "*.jsonl"), recursive=True))) if m and m["id"]]
-    by_id = {m["id"]: m for m in metas}
+    files = sorted(glob.glob(os.path.join(codex_dir, "**", "*.jsonl"), recursive=True)
+                   + glob.glob(os.path.join(codex_dir, "**", "*.jsonl.zst"), recursive=True))
+    by_id = {}
+    for m in (meta_of(f) for f in files):   # sorted: x.jsonl before x.jsonl.zst, so a thread caught mid-compression counts once
+        if m and m["id"] and m["id"] not in by_id:
+            by_id[m["id"]] = m
+    metas = list(by_id.values())
     PATH_OF.update({m["id"]: m["path"] for m in metas})   # for sub-agent instructions held in the parent's log
 
     def root(m, depth=0):
@@ -374,6 +412,7 @@ def convert(codex_dir, out, exec_mode="skip", guardian="skip"):
     metas = scan(codex_dir)
     by_id = {m["id"]: m for m in metas}
     stats = collections.Counter()
+    stats["compressed_read"] = sum(m["path"].endswith(".zst") for m in metas)
     for m in metas:
         stats[m["kind"]] += 1
         if m["kind"] == "guardian" and guardian == "skip" or m["orphan"]:
@@ -399,6 +438,8 @@ def convert(codex_dir, out, exec_mode="skip", guardian="skip"):
                 fh.write(json.dumps(r) + "\n")
         stats["written_" + ("session" if m is rootm else "subagent")] += 1
         stats["records"] += len(recs)
+    if UNREADABLE:
+        stats["compressed_unreadable"] = len(UNREADABLE)
     return dict(stats)
 
 
@@ -408,6 +449,7 @@ def census(codex_dir):
     for (k, mth), n in sorted(c.items(), key=lambda kv: (kv[0][1], kv[0][0])):
         print(f"{mth}  {k:12s} {n}")
     print("threads", len(metas), dict(collections.Counter(m["kind"] for m in metas)), "orphan subagents", sum(m["orphan"] for m in metas))
+    print("compressed (.jsonl.zst) read", sum(m["path"].endswith(".zst") for m in metas), "unreadable", len(UNREADABLE))
 
 
 if __name__ == "__main__":
