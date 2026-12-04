@@ -7,7 +7,7 @@ CCUSAGE-KIT-RUN
 
 # Check my setup
 
-The study counts a message as the participant's only if Claude Code's logs mark it as typed by them. Some people
+The study counts a message as the participant's only if their Claude Code or Codex logs mark it as typed by them. Some people
 send most of their instructions another way: their messages then count as another agent's, and their human time and
 interventions come out far too low. Less often, a script that types prompts for them counts as them. This skill
 finds out how the participant works, looks at how their logs mark each kind of message, and saves **sender rules**
@@ -53,7 +53,7 @@ this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
    saved per machine.
 
 3. **Probe.** Run `setup-probe`. It groups the messages of the last 30 days by how the log marks them, numbered G1,
-   G2, ..., and says how the study counts each group now (`starts a turn: person`, `starts a turn: agent`,
+   G2, ..., Claude Code's and Codex's separately, and says how the study counts each group now (`starts a turn: person`, `starts a turn: agent`,
    `starts no turn`, ...). G1 is usually the messages plainly typed by them. Messages `sent while the agent was
    working` are the same kinds of message, stored differently: treat them like the others.
 
@@ -89,7 +89,7 @@ this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
 ]}
 ```
 
-- `match`: every key given must hold. `form` is `message` (an ordinary message) or `queued` (sent while the agent was
+- `match`: every key given must hold. `tool` is `claude_code` or `codex`; leave it out to match both. `form` is `message` (an ordinary message) or `queued` (sent while the agent was
   working); leave it out to match both, which is almost always right. `origin_kind`, `turn_origin` and `is_meta` are
   the values `setup-probe` shows for the group (`origin`, `turnOrigin`, and marked `not typed` = `true`). `text_regex`
   is searched in the message text; `cwd_regex` in the session's working folder.

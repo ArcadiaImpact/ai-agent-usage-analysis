@@ -1,4 +1,4 @@
-"""Sender rules: say who really sent messages that Claude Code's logs mark the wrong way (check-my-setup skill, 2026-12-04).
+"""Sender rules: say who really sent messages that Claude Code's and Codex's logs mark the wrong way (check-my-setup skill, 2026-12-04).
 
 Some participants do not type their instructions into the agent's terminal. They post them on a message board, a Slack
 bridge or an orchestrator that delivers them into the session as a channel event or a message from another agent
@@ -15,15 +15,17 @@ on how a message is marked and, optionally, on its text, and relabels it:
               "label": "person",
               "keep_text": "<channel[^>]*>(.*)</channel>"}]}
 
-match (all given keys must hold; at least one): form ("message": an ordinary user record, "queued": a message that
+match (all given keys must hold; at least one): tool ("claude_code" or "codex"; default both), form ("message": an ordinary user record, "queued": a message that
 arrived while the agent was working, stored as a queued_command attachment; default both), origin_kind, turn_origin,
 is_meta, text_regex (Python re.search, DOTALL), cwd_regex. label: person, agent or script. keep_text (person only): a
 regex whose first group is the person's own words, so a wrapper tag does not stay in front of them (the kit does not
 count text that starts with "<" as typed).
 
-The rules are applied when a transcript is read (ccusage.read_transcript), to main session transcripts only, before
-queued messages are turned into user records, so both forms are covered and every later step sees the same records.
-A relabelled record carries `relabelled: <rule index>`. Sub-agent transcripts, Codex and Slack threads are not touched.
+The rules are applied when a transcript is read (ccusage.read_transcript), to main session transcripts only (Claude
+Code's, and Codex threads as codex_adapter.py converts them: typed prompts origin human, messages between Codex agents
+origin peer and not typed), before queued messages are turned into user records, so both forms are covered and every
+later step sees the same records. A relabelled record carries `relabelled: <rule index>`. Sub-agent transcripts and
+Slack threads are not touched.
 
 The rules file stays on the participant's machine (its patterns can hold names). What is shared is how many rules there
 were and how many messages each label received (summary_share.json, sender_rules).
@@ -45,7 +47,8 @@ import sys
 
 LABELS = ("person", "agent", "script")
 FORMS = ("message", "queued")
-MATCH_KEYS = ("form", "origin_kind", "turn_origin", "is_meta", "text_regex", "cwd_regex")
+TOOLS = ("claude_code", "codex")
+MATCH_KEYS = ("tool", "form", "origin_kind", "turn_origin", "is_meta", "text_regex", "cwd_regex")
 EXAMPLE_CHARS = 300
 LEAD = re.compile(r"\s*<([A-Za-z][\w:-]{0,40})((?:\s+[\w:-]+=\"[^\"]{0,80}\")*)")
 SOURCE_ATTR = re.compile(r"\b(source|from_type|kind|type)=\"([^\"]{1,40})\"")
@@ -81,6 +84,8 @@ def validate(doc):
             raise RulesError(f"{where}: needs a non-empty match")
         if set(m) - set(MATCH_KEYS):
             raise RulesError(f"{where}: unknown match key(s) {sorted(set(m) - set(MATCH_KEYS))}; allowed: {list(MATCH_KEYS)}")
+        if "tool" in m and m["tool"] not in TOOLS:
+            raise RulesError(f"{where}: tool must be one of {list(TOOLS)}")
         if "form" in m and m["form"] not in FORMS:
             raise RulesError(f"{where}: form must be one of {list(FORMS)}")
         if "is_meta" in m and not isinstance(m["is_meta"], bool):
@@ -145,13 +150,13 @@ def view(r):
     return None
 
 
-def matches(rule, r, v=None):
+def matches(rule, r, v=None, tool="claude_code"):
     v = v or view(r)
     if not v:
         return False
     form, kind, to, meta, txt = v
     m, rx = rule["match"], rule["_re"]
-    return (m.get("form", form) == form and m.get("origin_kind", kind) == kind and m.get("turn_origin", to) == to
+    return (m.get("tool", tool) == tool and m.get("form", form) == form and m.get("origin_kind", kind) == kind and m.get("turn_origin", to) == to
             and m.get("is_meta", meta) == meta
             and ("text_regex" not in rx or rx["text_regex"].search(txt) is not None)
             and ("cwd_regex" not in rx or rx["cwd_regex"].search(r.get("cwd") or "") is not None))
@@ -197,14 +202,15 @@ def relabel(r, i, rule, form, txt):
     return r
 
 
-def apply(records, rules):
-    """records with every record the first matching rule names relabelled (the rest unchanged, same objects)."""
+def apply(records, rules, tool="claude_code"):
+    """records with every record the first matching rule names relabelled (the rest unchanged, same objects). tool:
+    claude_code, or codex for a Codex thread as codex_adapter converts it."""
     if not rules:
         return records
     out = []
     for r in records:
         v = view(r)
-        hit = next((i for i, rule in enumerate(rules) if v and matches(rule, r, v)), None) if v else None
+        hit = next((i for i, rule in enumerate(rules) if matches(rule, r, v, tool)), None) if v else None
         out.append(relabel(r, hit, rules[hit], v[0], v[4]) if hit is not None else r)
     return out
 
@@ -221,9 +227,9 @@ def lead(txt):
     return m.group(1) + a
 
 
-def signature(r, v):
+def signature(r, v, tool="claude_code"):
     form, kind, to, meta, txt = v
-    return (form, kind or "-", to or "-", "not typed" if meta else "typed", lead(txt) or "(plain text)")
+    return (tool, form, kind or "-", to or "-", "not typed" if meta else "typed", lead(txt) or "(plain text)")
 
 
 def counted_as(cc, r):
@@ -237,7 +243,7 @@ def counted_as(cc, r):
 
 
 def plain_typed(sig):
-    form, kind, to, typed, ld = sig
+    tool, form, kind, to, typed, ld = sig
     return form == "message" and kind == "human" and to in ("human", "-") and typed == "typed" and ld == "(plain text)"
 
 
@@ -248,13 +254,34 @@ TOOL_TAGS = ("task-notification", "system-reminder", "local-command-caveat", "lo
 
 
 def tool_notice(sig):
-    form, kind, to, typed, ld = sig
+    tool, form, kind, to, typed, ld = sig
     return kind == "task-notification" or ld.split(" ")[0] in TOOL_TAGS
 
 
 def main_transcripts(base=None):
+    """[(path, "claude_code")] for Claude Code's main session transcripts."""
     base = base or os.path.join(os.path.abspath(os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude")), "projects")
-    return [f for f in glob.glob(os.path.join(base, "*", "*.jsonl"))]
+    return [(f, "claude_code") for f in glob.glob(os.path.join(base, "*", "*.jsonl"))]
+
+
+def codex_transcripts(work):
+    """[(path, "codex")] for this machine's Codex threads, converted under work/codex_projects as the analysis converts
+    them (codex_exec runs and approval reviews left out), or [] without Codex logs."""
+    src = os.path.join(os.path.expanduser(os.environ.get("CODEX_HOME") or "~/.codex"), "sessions")
+    if not os.path.isdir(src):
+        return []
+    import codex_adapter
+    out = os.path.join(work, "codex_projects")
+    import shutil
+    shutil.rmtree(out, ignore_errors=True)
+    codex_adapter.convert(src, out, "skip", guardian="skip")
+    return [(f, "codex") for f in glob.glob(os.path.join(out, "*", "*.jsonl"))]
+
+
+def all_transcripts():
+    """Claude Code's and Codex's main transcripts (Codex converted into the probe's own work folder)."""
+    import ccusage as cc
+    return main_transcripts() + codex_transcripts(os.path.join(cc.WORK, "probe"))
 
 
 def in_window(r, lo):
@@ -267,24 +294,24 @@ def in_window(r, lo):
 
 def scan(days, rules=None, files=None):
     """{signature: dict(n, sessions, before: Counter, after: Counter, rule: Counter)} over the main transcripts of the
-    last `days` days, and the file count. Plainly typed messages are one group."""
+    last `days` days, and the file count. files: [(path, tool)], default all_transcripts()."""
     import ccusage as cc
     lo = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)
     groups = collections.defaultdict(lambda: dict(n=0, sessions=set(), before=collections.Counter(),
                                                   after=collections.Counter(), rule=collections.Counter()))
-    files = files if files is not None else main_transcripts()
-    for f in files:
+    files = files if files is not None else all_transcripts()
+    for f, tool in files:
         recs = [r for r in cc.jl(f) if in_window(r, lo)]
         for r in recs:
             v = view(r)
             if not v:
                 continue
-            g = groups[signature(r, v)]
+            g = groups[signature(r, v, tool)]
             g["n"] += 1
             g["sessions"].add(os.path.basename(f)[:-6])
             g["before"][counted_as(cc, r)] += 1
             if rules:
-                hit = next((i for i, rule in enumerate(rules) if matches(rule, r, v)), None)
+                hit = next((i for i, rule in enumerate(rules) if matches(rule, r, v, tool)), None)
                 g["rule"][hit] += 1
                 g["after"][counted_as(cc, relabel(r, hit, rules[hit], v[0], v[4]) if hit is not None else r)] += 1
     return groups, len(files)
@@ -316,9 +343,10 @@ def probe(args):
         return
     for gid, s in ordered(groups):
         g = groups[s]
-        form, kind, to, typed, ld = s
+        tool, form, kind, to, typed, ld = s
         print(f"{gid}  {g['n']} message(s) in {len(g['sessions'])} session(s)  "
-              f"[{'sent while the agent was working' if form == 'queued' else 'ordinary message'}; origin {kind}; "
+              f"[{'Codex' if tool == 'codex' else 'Claude Code'}; "
+              f"{'sent while the agent was working' if form == 'queued' else 'ordinary message'}; origin {kind}; "
               f"turnOrigin {to}; marked {typed}; starts with {ld}]"
               + ("  <- plainly typed by the person" if plain_typed(s) else ""))
         print(f"      now: {show_counter(g['before'])}")
@@ -340,15 +368,16 @@ def probe(args):
 
 def examples(args):
     import ccusage as cc
-    groups, _ = scan(args.days)
+    files = all_transcripts()
+    groups, _ = scan(args.days, files=files)
     ids = dict(ordered(groups))
     if args.group not in ids:
         raise SystemExit(f"examples: no group {args.group}; run probe first (groups: {', '.join(ids) or 'none'})")
     want, lo, shown = ids[args.group], dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=args.days), 0
-    for f in sorted(main_transcripts(), key=os.path.getmtime, reverse=True):
+    for f, tool in sorted(files, key=lambda x: os.path.getmtime(x[0]), reverse=True):
         for r in cc.jl(f):
             v = view(r) if in_window(r, lo) else None
-            if v and signature(r, v) == want:
+            if v and signature(r, v, tool) == want:
                 t = " ".join(v[4].split())
                 print(f"--- {r.get('timestamp', '')[:16]}  {t[:EXAMPLE_CHARS]}{' …' if len(t) > EXAMPLE_CHARS else ''}")
                 shown += 1

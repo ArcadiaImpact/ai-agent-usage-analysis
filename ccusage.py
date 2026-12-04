@@ -948,14 +948,17 @@ def sender_rules():
 
 def read_transcript(path):
     """A transcript's records, with queued messages added (with_queued); the legacy rule leaves them out, as the team
-    snapshot did. The participant's sender rules (sender_rules.py, 2026-12-04) are applied first, to main Claude Code
-    transcripts only (not sub-agent runs, nor the Codex and Slack threads converted under WORK), so that a message they
-    sent through a message board counts as theirs in every step."""
+    snapshot did. The participant's sender rules (sender_rules.py, 2026-12-04) are applied first, to main transcripts
+    only (Claude Code's, and Codex threads converted under WORK/codex_projects; not sub-agent runs nor Slack threads), so
+    that a message they sent through a message board counts as theirs in every step."""
     recs = jl(path)
     rules = sender_rules()
-    if rules and os.sep + "subagents" + os.sep not in path and not os.path.abspath(path).startswith(os.path.abspath(WORK) + os.sep):
-        import sender_rules as sr
-        recs = sr.apply(recs, rules)
+    if rules and os.sep + "subagents" + os.sep not in path:
+        p, work = os.path.abspath(path), os.path.abspath(WORK) + os.sep
+        tool = "codex" if p.startswith(os.path.join(work, "codex_projects") + os.sep) else None if p.startswith(work) else "claude_code"
+        if tool:
+            import sender_rules as sr
+            recs = sr.apply(recs, rules, tool)
     return recs if LEGACY else with_queued(recs)
 
 
