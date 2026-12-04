@@ -7,7 +7,7 @@ Why from the transcript. Only the model can call the Slack connector, and every 
 for word in the session's transcript (~/.claude/projects/<project>/<session id>.jsonl). Copying the results from
 there keeps the model from retyping people's messages (slow, costly, and it could change them).
 
-  python3 slack_collect.py <out_dir> --me U0123ABC [--claude U0456DEF] [--days 30] [--transcript FILE]
+  python3 slack_collect.py <out_dir> --me U0123ABC [--claude U0456DEF] [--days 30] [--until YYYY-MM-DD] [--transcript FILE]
 
 <out_dir> gets:
   threads/<channel>-<thread ts>.json   one thread: {"channel", "thread_ts", "started_by_me", "messages": [...]}
@@ -18,7 +18,7 @@ there keeps the model from retyping people's messages (slow, costly, and it coul
 What is kept:
   - threads whose first message is by --me (the participant started it); others are dropped
   - with --claude: only threads where that Slack user posted or was mentioned
-  - threads whose first message is inside the window (--days)
+  - threads whose first message is inside the window (--days, ending now or at --until)
   - not direct messages (channel ids starting with D)
   - only results of reading a thread; search results and profile lookups are never copied
   - people's Slack ids, not their names or email addresses
@@ -169,7 +169,7 @@ def thread_text_messages(text, root):
     return out
 
 
-def collect(transcript, out, me, claude=None, days=30, other_people=False, scrub=lambda s: s, now=None):
+def collect(transcript, out, me, claude=None, days=30, other_people=False, scrub=lambda s: s, now=None, until=None):
     """Write threads/, raw/ and index.json under out; return the index (counts only). Slack results are taken from
     the session's record and from the records of the helpers it started. Every thread of the window is kept: there
     is no limit on how many (a limit of 40 was tried and dropped on 2026-11-27)."""
@@ -202,7 +202,10 @@ def collect(transcript, out, me, claude=None, days=30, other_people=False, scrub
                 stats["messages_without_channel"] += 1
                 continue
             threads[(channel, m.get("thread_ts") or m["ts"])][m["ts"]] = m
-    cutoff = (now or time.time()) - days * 86400
+    # the window: `days` days ending now, or ending at `until` (epoch seconds, 00:00 UTC of estimate --until's day) on a
+    # rerun, so the same threads are kept whenever it runs
+    end = until if until is not None else (now or time.time())
+    cutoff = end - days * 86400
     os.makedirs(os.path.join(out, "threads"), exist_ok=True)
     index, keep = [], []
     for (channel, root), msgs in sorted(threads.items()):
@@ -210,6 +213,7 @@ def collect(transcript, out, me, claude=None, days=30, other_people=False, scrub
         ordered = [msgs[t] for t in sorted(msgs, key=float)]
         why = ("direct_message" if channel.startswith("D") else "no_first_message" if first is None else
                "not_started_by_me" if first.get("user") != me else "before_window" if float(root) < cutoff else
+               "after_window" if until is not None and float(root) >= until else
                "claude_not_in_thread" if claude and not any(m.get("user") == claude or f"<@{claude}" in str(m.get("text", "")) for m in ordered)
                else None)
         if why:
@@ -244,7 +248,8 @@ def collect(transcript, out, me, claude=None, days=30, other_people=False, scrub
         stats["threads_not_read"] = len(found_by_search - read)
     summary = dict(threads=len(index), channels=len({t["channel"] for t in index}), messages=sum(t["messages"] for t in index),
                    from_others=sum(t["others"] for t in index), other_people_text_included=bool(other_people),
-                   window_days=days, counts=dict(stats), thread_list=index)
+                   window_days=days, window_until=until and time.strftime("%Y-%m-%d", time.gmtime(until)),
+                   counts=dict(stats), thread_list=index)
     with open(os.path.join(out, "index.json"), "w") as fh:
         json.dump(summary, fh, indent=1)
     return summary
@@ -256,10 +261,13 @@ if __name__ == "__main__":
     ap.add_argument("--me", required=True, help="the participant's Slack user id (U...)")
     ap.add_argument("--claude", help="Claude's Slack user id in this workspace")
     ap.add_argument("--days", type=int, default=30)
+    ap.add_argument("--until", help="YYYY-MM-DD: the window ends at 00:00 UTC that day (as estimate --until)")
     ap.add_argument("--transcript")
     a = ap.parse_args()
     t = a.transcript or transcript_path()
     if not t:
         raise SystemExit("slack-collect: could not find this session's transcript (CLAUDE_CODE_SESSION_ID is not set)")
-    s = collect(t, a.out, a.me, a.claude, a.days)
+    import calendar
+    until = calendar.timegm(time.strptime(a.until, "%Y-%m-%d")) if a.until else None
+    s = collect(t, a.out, a.me, a.claude, a.days, until=until)
     print({k: v for k, v in s.items() if k != "thread_list"})

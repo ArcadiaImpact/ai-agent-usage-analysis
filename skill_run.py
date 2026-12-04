@@ -339,14 +339,15 @@ def duration(minutes):
     return f"{h:g} hours"
 
 
-def until_date(text):
-    """estimate --until: a date, no later than tomorrow (UTC), since the window ends at 00:00 that day."""
+def until_date(text, step="estimate"):
+    """--until of estimate, slack-brief and slack-collect: a date, no later than tomorrow (UTC), since the window ends at
+    00:00 that day."""
     try:
         until = dt.date.fromisoformat(text)
     except ValueError:
-        raise SystemExit(f"estimate: --until {text!r} is not a date (YYYY-MM-DD)")
+        raise SystemExit(f"{step}: --until {text!r} is not a date (YYYY-MM-DD)")
     if until > dt.datetime.now(dt.timezone.utc).date() + dt.timedelta(days=1):
-        raise SystemExit(f"estimate: --until {text} is in the future")
+        raise SystemExit(f"{step}: --until {text} is in the future")
     return until
 
 
@@ -375,6 +376,12 @@ def estimate(args):
         cc.PIN_CUTOFF = dt.datetime.combine(until, dt.time(), dt.timezone.utc)
         print(f"estimate: window ends {until} 00:00 UTC (its last day is {until - dt.timedelta(days=1)}); "
               "records written after that are ignored")
+    idx = slack_index(out) if slack_threads(out) else None
+    if idx and idx.get("window_until") != (until.isoformat() if until else None):
+        print(f"estimate: WARNING the Slack threads were collected for a window ending "
+              f"{idx.get('window_until') or 'on the day they were collected'}, not "
+              f"{until.isoformat() if until else 'today'}: run slack-brief and slack-collect again"
+              f"{' with --until ' + until.isoformat() if until else ' without --until'}, or threads may be missing")
     cc.extract(None)
     pl.step_fulltext()
     eps = cc.jl(pl.EPISODES)
@@ -1079,11 +1086,11 @@ your tool calls. Use only the Slack search tool and the Slack thread-reading too
 load them first. If you have no Slack tools, reply with the single word NO-SLACK-TOOLS and stop.
 
 1. The Slack search tool's description usually states the user's own Slack user id (U...). Find it first.
-2. Search for messages that the user themself wrote and that mention Claude, from the last {days} days, in public and \
+2. Search for messages that the user themself wrote and that mention Claude, {span}, in public and \
 private channels only. Never search or read direct messages. Make the search with exactly these settings, changing \
 nothing and adding no other filter, and page through every page of results:
      keywords: ["@Claude"]
-     filters: "from:<@USER-ID> after:{after}"      (USER-ID is the user's own id from step 1)
+     filters: "from:<@USER-ID> after:{after}{before}"      (USER-ID is the user's own id from step 1)
      channel_types: "public_channel,private_channel"
      sort: "timestamp"     limit: 20     include_context: false     response_format: "detailed"
    The Claude app's user id is in the mention itself in the search results, in the form <@U...|Claude>.
@@ -1108,13 +1115,18 @@ def slack_brief(args):
     """Print the brief for the helper that reads Slack: the skill gives it, word for word, to a sub-agent on a small
     model, so the thread text is read once, cheaply, outside the participant's main conversation."""
     days = getattr(args, "days", None) or json.load(open(os.path.join(HERE, "study_config.json")))["window"]["days"]   # run before `estimate`: no results folder yet
-    after = (dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=days)).isoformat()   # Slack's after: is exclusive, so one day more is covered
-    print(SLACK_BRIEF.format(days=days, after=after))
+    until = getattr(args, "until", None) and until_date(args.until, "slack-brief")
+    end = until or dt.datetime.now(dt.timezone.utc).date() + dt.timedelta(days=1)   # the window's end, excluded: as in ccusage.extract
+    after = (end - dt.timedelta(days=days + 1)).isoformat()   # Slack's after: and before: exclude the day they name
+    span = (f"from {(end - dt.timedelta(days=days)).isoformat()} to {(end - dt.timedelta(days=1)).isoformat()}, both included"
+            if until else f"from the last {days} days")
+    print(SLACK_BRIEF.format(days=days, after=after, before=f" before:{until.isoformat()}" if until else "", span=span))
 
 
 def slack_collect(args):
     """Copy the Slack threads this session read (through the Slack connector) out of its own transcript into slack/."""
     import slack_collect as sc
+    getattr(args, "until", None) and until_date(args.until, "slack-collect")   # a bad date: refused before anything is written
     out = out_dir(new=True)   # the first step that writes: `estimate` keeps this folder (slack_this_session)
     cc, pl = load_kit(out)
     t = args.transcript or sc.transcript_path()
@@ -1124,8 +1136,10 @@ def slack_collect(args):
     if os.path.isdir(dest):
         import shutil
         shutil.rmtree(dest)
+    until = getattr(args, "until", None) and until_date(args.until, "slack-collect")
     s = sc.collect(t, dest, args.me, args.claude, args.days or cc.CFG["window"]["days"],
-                   other_people=skill_config().get("slack_other_people", False), scrub=pl.scrub)
+                   other_people=skill_config().get("slack_other_people", False), scrub=pl.scrub,
+                   until=until and dt.datetime.combine(until, dt.time(), dt.timezone.utc).timestamp())
     s["session"] = os.environ.get("CLAUDE_CODE_SESSION_ID")
     json.dump(s, open(os.path.join(dest, "index.json"), "w"), indent=1)
     c = s["counts"]
@@ -1459,6 +1473,9 @@ def main(argv=None):
             p.add_argument("step", help="internal: one pipeline step, started by `analyze`")
         if name == "slack-brief":
             p.add_argument("--days", type=int, help="test only: the same number of days as `estimate --days`")
+        if name in ("slack-brief", "slack-collect"):
+            p.add_argument("--until", metavar="YYYY-MM-DD", help="for reruns: the same date as `estimate --until`, so the "
+                           "Slack threads cover the same window")
         if name == "slack-collect":
             p.add_argument("--me", required=True, help="the participant's Slack user id (U...)")
             p.add_argument("--claude", help="Claude's Slack user id in this workspace: keep only threads it is in")
