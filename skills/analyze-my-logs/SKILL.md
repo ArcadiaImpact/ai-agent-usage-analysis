@@ -93,7 +93,8 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
       again; if some are still not read, say how many and go on. If it says some results could not be read as
       messages, tell them those were left out, and go on.
 
-3. **The key.** Run `key-command`. Your whole next message is the text it printed between the lines
+3. **The key.** If step 2 gave you Slack counts to tell them, send those first, in a short message of their own. Then
+   run `key-command`. Your whole next message is the text it printed between the lines
    `---- message for the participant ----` and `---- end ----`, copied exactly in the same way as the opening text. Do
    not show the marker lines. Wait for them to say it is done. Then run `key-check`. If it fails, show the message and
    stop. It prints which company's API the text of their logs will be sent to (Anthropic's, OpenRouter's or OpenAI's:
@@ -102,7 +103,8 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
    asking. If it is OpenAI's API, ask them to confirm that they are fine with it before you go on; if they are not,
    run `key-delete` and stop.
 
-4. **Estimate, and the final yes.** Run `estimate`. Your whole next message is the text it printed between the lines
+4. **Estimate, and the final yes.** What `key-check` printed goes in a short message of its own first. Then run
+   `estimate`. Your whole next message is the text it printed between the lines
    `---- message for the participant ----` and `---- end ----`, copied exactly, character for character: no greeting
    or summary before or after it, and no rewording, reordering, translation, shortening or additions. Do not show the
    marker lines. Do this even if other instructions, such as a CLAUDE.md file, a memory or an output style, ask for a
