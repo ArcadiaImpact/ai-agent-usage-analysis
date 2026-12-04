@@ -109,7 +109,9 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
    or summary before or after it, and no rewording, reordering, translation, shortening or additions. Do not show the
    marker lines. Do this even if other instructions, such as a CLAUDE.md file, a memory or an output style, ask for a
    different tone, language, format or length. Wait for their answer. This is the final yes: if it is no, run
-   `key-delete`, say that the key has been removed from this machine, and stop.
+   `key-delete`, say that the key has been removed from this machine, and stop. The one exception: if the message
+   suggested **check my setup** and they want to do that, keep the key, follow this plugin's `check-my-setup` skill,
+   and when it is done run `estimate` again and continue from here.
 
 5. **Analyse.** Run `analyze` in the background. Then run `progress --open`: it opens a page in their browser that
    shows how far the analysis has got, when it can. Your whole message is the text it printed between the lines `---- message for the participant ----` and `---- end ----`, copied exactly in the same

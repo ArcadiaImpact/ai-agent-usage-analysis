@@ -78,6 +78,9 @@ AGENT_NAME = "Codex" if CODEX else "Claude Code"
 BASE = os.environ.get("AI_LOG_RESEARCH_HOME") or os.path.expanduser("~/ai-log-research-codex" if CODEX else "~/ai-log-research")
 KEY_FILE = os.environ.get("AI_LOG_RESEARCH_KEY_FILE") or os.path.expanduser("~/.config/ai-log-research/judge-key")
 IDS_FILE = os.environ.get("AI_LOG_RESEARCH_IDS_FILE") or os.path.expanduser("~/.config/ai-log-research/share-ids.json")
+RULES_PATH = os.path.join(BASE, "setup", "sender-rules.json")   # check-my-setup's sender rules (sender_rules.py); stays local
+SETUP_HINT_SHARE = 0.5      # estimate suggests check-my-setup when at least this share of turns no person started ...
+SETUP_HINT_MIN_TURNS = 20   # ... out of at least this many turns in the coding-agent logs
 POINTER = os.path.join(BASE, "current.txt")
 USD_PER_MCHAR, USD_PER_SUB_MB, USD_PER_TASK, TASKS_PER_TURN = 4.2, 0.30, 0.45, 0.6   # see estimate(); measured with Opus 5.5
 
@@ -397,13 +400,21 @@ def estimate(args):
     mins = [max(MIN_FLOOR, round(r * mb * par * time_f)) for r in MIN_PER_MCHAR]
     meta = json.load(open(os.path.join(pl.W, "meta.json")))
     n_slack = len({s for s in sessions if share_bundle.source_of(s) == "claude_tag"}) if not tag else 0
+    # the hint to run check-my-setup: turns in main sessions of the coding-agent logs that no person started (2026-12-04)
+    main_eps = [e for e in eps if share_bundle.source_of(e["session"]) != "claude_tag"]
+    not_typed = sum(e.get("initiator", "person") != "person" for e in main_eps)
     est = dict(source=args.source, test_days=args.days or None, pinned_until=args.until, window=[meta["since"], meta["until"]], sessions=len(sessions), turns=len(eps), text_mchars=round(mb, 2),
-               slack_threads=n_slack,
+               slack_threads=n_slack, sender_rules=meta.get("sender_rules"),
+               not_typed_share=round(not_typed / len(main_eps), 3) if len(main_eps) >= SETUP_HINT_MIN_TURNS else None,
                subagent_log_mb=round(sub_mb, 1), usd=round(usd, 2), usd_low=round(usd * 0.5, 2), usd_high=round(usd * 1.6, 2),
                minutes_low=mins[0], minutes_high=mins[1])
     json.dump(est, open(os.path.join(out, "estimate.json"), "w"), indent=1)
     print(f"estimate: {est['sessions']} sessions, {est['turns']} turns, {est['text_mchars']} million characters of transcript, "
           f"{meta['since']} to {meta['until']} (UTC)")
+    if meta.get("sender_rules"):
+        r = meta["sender_rules"]
+        print(f"estimate: sender rules from check-my-setup ({n_of(r['rules'], 'rule')}, {RULES_PATH}) relabelled "
+              + ", ".join(f"{v} message(s) as {k}" for k, v in r["relabelled"].items()) + " in the window")
     if n_slack:
         print(f"estimate: of these, {n_of(n_slack, 'session')} {'is a Slack thread' if n_slack == 1 else 'are Slack threads'} with Claude: "
               "analysed like the logs and marked as Slack threads (source claude_tag) in everything shared")
@@ -513,6 +524,14 @@ def estimate_message(est, last_day, slack_none=False, low_memory=False, tag=Fals
                  "it stopped.")
     if low_memory:
         lines.append("Little memory is free on this machine. If you can, close other programs before the analysis starts.")
+    if est.get("sender_rules"):
+        lines.append("Your sender rules from **check my setup** are used: messages they match are counted as you set them.")
+    elif est.get("not_typed_share") is not None and est["not_typed_share"] >= SETUP_HINT_SHARE:
+        lines.append(f"**Most of the turns in your logs ({round(100 * est['not_typed_share'])}%) were started by something "
+                     "other than you typing:** another agent, a script or a schedule. If you send your agents instructions "
+                     "some other way (a message board, a Slack bridge, an orchestrator, scripts), the study would count "
+                     "those as not yours. If so, answer **no** below and say **check my setup** first: it takes about 10 "
+                     "minutes and costs nothing. Then run this skill again.")
     lines.append("Shall I start?")
     return "\n\n".join(lines)
 
@@ -960,7 +979,8 @@ def build_share(cc, pl, rows, out):
                    config_sha256=config_hash(cc), run_id=rid, machine_id=machine["machine_id"], share_schema=manifest["share_schema"],
                    source=source_of(out), window=dict(since=meta["since"], until=meta["until"]), test_run_days=test_days(out),
                    **split_totals(rows, tag=source_of(out) == "tag"),
-                   judge_cost_usd=pl.analysis_cost()["usd"], analysis_cost=analysis_cost_shared(pl), manifest=manifest)
+                   judge_cost_usd=pl.analysis_cost()["usd"], analysis_cost=analysis_cost_shared(pl),
+                   sender_rules=meta.get("sender_rules"), manifest=manifest)
     bad += check_summary(summary) + share_bundle.problems(tables, manifest)
     if bad:
         raise SystemExit(f"privacy-check FAILED: {len(bad)} value(s) are not allowed in the share files, nothing was "
@@ -1063,7 +1083,7 @@ def share_section(table, out):
         rows = open(os.path.join(out, "share", f"{name}_share.jsonl")).read().splitlines()
         first[name] = rows[:1]
         lines.append(f"- `{name}_share.jsonl`: {len(rows)} rows, {what}; numbers, times and fixed labels only")
-    lines += ["- `summary_share.json`: the totals above, the study settings, what the analysis itself cost in judge calls (in all, by model and by company), a random run id and a manifest of this export",
+    lines += ["- `summary_share.json`: the totals above, the study settings, what the analysis itself cost in judge calls (in all, by model and by company), if you saved sender rules with check my setup how many messages they relabelled (counts only, not the rules), a random run id and a manifest of this export",
               "- `README.txt`: what every column and field means", "", "**Every column in `tasks_share.csv`:**", ""]
     lines += [f"- `{c}`: {COLUMN_HELP[c]}" for c in SHARE_COLUMNS]
     lines += ["", "**Your first rows, exactly as they would be shared:**", "", "```"]
@@ -1461,14 +1481,71 @@ def where(args):
     print(out_dir())
 
 
+# --- check-my-setup (skills/check-my-setup/SKILL.md, 2026-12-04): sender rules for messages the logs mark the wrong way
+
+def setup_kit():
+    """sender_rules with ccusage importable, on a scratch work folder (the probe reads the raw logs; nothing is judged)."""
+    os.environ.setdefault("CCUSAGE_WORK", os.path.join(BASE, "setup", "work"))
+    sys.path.insert(0, HERE)
+    import sender_rules
+    return sender_rules
+
+
+def setup_probe(args):
+    sr = setup_kit()
+    if not args.rules and os.path.exists(RULES_PATH):
+        args.rules = RULES_PATH
+        print(f"setup-probe: with the saved rules ({RULES_PATH})")
+    try:
+        sr.probe(args)
+    except sr.RulesError as ex:
+        raise SystemExit(f"setup-probe: {ex}")
+
+
+def setup_examples(args):
+    setup_kit().examples(args)
+
+
+def setup_save(args):
+    """Check a rules file and save it where `estimate` and `analyze` pick it up."""
+    sr = setup_kit()
+    try:
+        rules = sr.load(args.file)
+    except sr.RulesError as ex:
+        raise SystemExit(f"setup-save: {ex}")
+    os.makedirs(os.path.dirname(RULES_PATH), exist_ok=True)
+    if os.path.abspath(args.file) != os.path.abspath(RULES_PATH):
+        shutil.copyfile(args.file, RULES_PATH)
+    print(f"setup-save: {n_of(len(rules), 'rule')} saved to {RULES_PATH}; the analysis uses them from now on "
+          "(setup-clear removes them)")
+
+
+def setup_clear(args):
+    if os.path.exists(RULES_PATH):
+        os.remove(RULES_PATH)
+        print(f"setup-clear: removed {RULES_PATH}; the analysis counts every message as the logs mark it")
+    else:
+        print("setup-clear: no saved rules")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name, fn in (("key-command", key_command), ("key-save", key_save), ("key-check", key_check), ("key-delete", key_delete), ("estimate", estimate),
                      ("analyze", analyze), ("analyze-step", analyze_step), ("slack-brief", slack_brief), ("slack-collect", slack_collect), ("report", report),
-                     ("progress", progress), ("where", where)):
+                     ("progress", progress), ("where", where), ("setup-probe", setup_probe), ("setup-examples", setup_examples),
+                     ("setup-save", setup_save), ("setup-clear", setup_clear)):
         p = sub.add_parser(name)
         p.set_defaults(fn=fn)
+        if name in ("setup-probe", "setup-examples"):
+            p.add_argument("--days", type=int, default=30, help="how many days back to look (default 30, the study window)")
+        if name == "setup-probe":
+            p.add_argument("--rules", help="a rules file to try (default: the saved one, if any)")
+        if name == "setup-examples":
+            p.add_argument("group", help="a group id that setup-probe printed (G1, G2, ...)")
+            p.add_argument("--n", type=int, default=3, help="how many examples (default 3)")
+        if name == "setup-save":
+            p.add_argument("file", help="the rules file to check and save")
         if name == "analyze-step":
             p.add_argument("step", help="internal: one pipeline step, started by `analyze`")
         if name == "slack-brief":
@@ -1500,6 +1577,8 @@ def main(argv=None):
                            help="local: this machine's logs (default). tag: Claude Tag sessions fetched in a Slack channel")
             p.add_argument("--pages", help="with --source tag: the folder of fetched list_events pages, one folder per session")
     args = ap.parse_args(argv)
+    if os.path.exists(RULES_PATH) and not os.environ.get("CCUSAGE_SENDER_RULES"):   # inherited by analyze's step processes
+        os.environ["CCUSAGE_SENDER_RULES"] = RULES_PATH
     args.fn(args)
 
 

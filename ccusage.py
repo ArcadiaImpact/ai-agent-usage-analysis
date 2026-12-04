@@ -935,11 +935,31 @@ def attachment_record(r, a, shown=None):
                 message={"role": "user", "content": head + ("\n" + body if body else "")})
 
 
+_RULES = []   # [rules] once loaded: the participant's sender rules (sender_rules.py), or [None] without any
+
+
+def sender_rules():
+    """The sender rules check-my-setup saved (CCUSAGE_SENDER_RULES, set by skill_run.py), or None."""
+    if not _RULES:
+        import sender_rules as sr
+        _RULES.append(sr.from_env())
+    return _RULES[0]
+
+
 def read_transcript(path):
     """A transcript's records, with queued messages added (with_queued); the legacy rule leaves them out, as the team
-    snapshot did."""
+    snapshot did. The participant's sender rules (sender_rules.py, 2026-12-04) are applied first, to main Claude Code
+    transcripts only (not sub-agent runs, nor the Codex and Slack threads converted under WORK), so that a message they
+    sent through a message board counts as theirs in every step."""
     recs = jl(path)
+    rules = sender_rules()
+    if rules and os.sep + "subagents" + os.sep not in path and not os.path.abspath(path).startswith(os.path.abspath(WORK) + os.sep):
+        import sender_rules as sr
+        recs = sr.apply(recs, rules)
     return recs if LEGACY else with_queued(recs)
+
+
+RELABELLED = collections.Counter()   # label -> messages in the window that a sender rule relabelled (extract resets it)
 
 
 def load_session(path, lo, hi, seen=None, n0=(0, 0)):
@@ -958,6 +978,8 @@ def load_session(path, lo, hi, seen=None, n0=(0, 0)):
     events, turn_durs, versions, seen_msg = [], [], set(), set()
     for r in recs:
         ts = r.get("timestamp")
+        if "relabelled" in r and ts and lo <= P(ts) < hi:
+            RELABELLED[sender_rules()[r["relabelled"]]["label"]] += 1
         if r.get("version"):
             versions.add(r["version"])
         if r.get("subtype") == "turn_duration" and ts:
@@ -1214,6 +1236,7 @@ def extract(args):
     CUTOFF = kit_session_start() or dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
     if PIN_CUTOFF is not None:
         CUTOFF = min(CUTOFF, PIN_CUTOFF)
+    RELABELLED.clear()
     for root in roots():
         for f in glob.glob(root + "/*/*.jsonl"):
             for g in [f] + subagent_files(f):
@@ -1272,6 +1295,8 @@ def extract(args):
                 cc_versions=sorted({v for s in sessions for v in s["versions"]}),
                 legacy_episodes=LEGACY, episodes_by_initiator=dict(collections.Counter(e["initiator"] for e in eps)),
                 sessions_without_person_prompt=sum(not any(e["initiator"] == "person" for e in s["episodes"]) for s in sessions),
+                sender_rules=dict(rules=len(sender_rules()), relabelled={k: RELABELLED.get(k, 0) for k in ("person", "agent", "script")})
+                if sender_rules() else None,
                 agents=len(agents), agents_by_parent=dict(collections.Counter(a["parent_type"] for a in agents)),
                 agents_max_depth=max((a["depth"] for a in agents), default=0),
                 agents_by_kind=dict(collections.Counter(a["kind"] for a in agents)),
