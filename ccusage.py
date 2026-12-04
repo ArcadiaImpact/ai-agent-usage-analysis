@@ -825,6 +825,7 @@ def main_files(root):
 
 
 CUTOFF = None  # set by extract(); records timestamped after it are ignored (snapshot of a live history)
+PIN_CUTOFF = None  # set by `estimate --until`: the cutoff is the window's end, so a rerun reads the same records
 
 
 def after_cutoff(r):
@@ -1210,6 +1211,8 @@ def kit_session_start():
 def extract(args):
     global CUTOFF
     CUTOFF = kit_session_start() or dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+    if PIN_CUTOFF is not None:
+        CUTOFF = min(CUTOFF, PIN_CUTOFF)
     for root in roots():
         for f in glob.glob(root + "/*/*.jsonl"):
             for g in [f] + subagent_files(f):
@@ -1261,7 +1264,8 @@ def extract(args):
         for s in sessions:
             fh.write(json.dumps(dict(session=s["session"], versions=s["versions"], entrypoints=s["entrypoints"])) + "\n")
     json.dump(SNAPSHOT, open(os.path.join(WORK, "snapshot.json"), "w"))  # local only
-    print(f"extract: cutoff {CUTOFF.isoformat()} ({'when /start was typed' if kit_session_start() else 'now'})")
+    print(f"extract: cutoff {CUTOFF.isoformat()} ("
+          + ("pinned by --until" if CUTOFF == PIN_CUTOFF else "when /start was typed" if kit_session_start() else "now") + ")")
     meta = dict(since=since.isoformat(), until=until.isoformat(), extracted_at=CUTOFF.isoformat(), sessions=len(sessions),
                 kit_sessions_excluded=kit_sessions, episodes=len(eps),
                 cc_versions=sorted({v for s in sessions for v in s["versions"]}),

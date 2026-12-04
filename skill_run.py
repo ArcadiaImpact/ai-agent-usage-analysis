@@ -358,6 +358,14 @@ def estimate(args):
     if args.days:   # a smoke test on fewer days; the study window (study_config.json) is unchanged
         cc.CFG["window"]["days"] = args.days
         print(f"estimate: TEST RUN on the last {args.days} day(s) only, not the study's 30. Do not share its results.")
+    if args.until:   # a rerun on a past window: its end and the cutoff are both fixed, so reruns read the same records
+        until = dt.date.fromisoformat(args.until)
+        if until > dt.datetime.now(dt.timezone.utc).date() + dt.timedelta(days=1):
+            raise SystemExit(f"estimate: --until {args.until} is in the future")
+        cc.CFG["window"]["until"] = until.isoformat()
+        cc.PIN_CUTOFF = dt.datetime.combine(until, dt.time(), dt.timezone.utc)
+        print(f"estimate: window ends {until} 00:00 UTC (its last day is {until - dt.timedelta(days=1)}); "
+              "records written after that are ignored")
     cc.extract(None)
     pl.step_fulltext()
     eps = cc.jl(pl.EPISODES)
@@ -373,7 +381,7 @@ def estimate(args):
     mins = [max(MIN_FLOOR, round(r * mb * par * time_f)) for r in MIN_PER_MCHAR]
     meta = json.load(open(os.path.join(pl.W, "meta.json")))
     n_slack = len({s for s in sessions if share_bundle.source_of(s) == "claude_tag"}) if not tag else 0
-    est = dict(source=args.source, test_days=args.days or None, window=[meta["since"], meta["until"]], sessions=len(sessions), turns=len(eps), text_mchars=round(mb, 2),
+    est = dict(source=args.source, test_days=args.days or None, pinned_until=args.until, window=[meta["since"], meta["until"]], sessions=len(sessions), turns=len(eps), text_mchars=round(mb, 2),
                slack_threads=n_slack,
                subagent_log_mb=round(sub_mb, 1), usd=round(usd, 2), usd_low=round(usd * 0.5, 2), usd_high=round(usd * 1.6, 2),
                minutes_low=mins[0], minutes_high=mins[1])
@@ -1459,6 +1467,9 @@ def main(argv=None):
             p.add_argument("--resume", action="store_true", help="keep the current results folder instead of starting a new one")
             p.add_argument("--no-codex", action="store_true", help="leave out Codex logs (~/.codex/sessions)")
             p.add_argument("--days", type=int, help="test only: analyse this many days instead of the study window")
+            p.add_argument("--until", metavar="YYYY-MM-DD", help="for reruns: end the window at 00:00 UTC on this day (its "
+                           "last day is the day before, as window.until in study_config.json) and ignore records written "
+                           "after it, so runs at different times read the same records")
             p.add_argument("--source", choices=["local", "tag"], default="local",
                            help="local: this machine's logs (default). tag: Claude Tag sessions fetched in a Slack channel")
             p.add_argument("--pages", help="with --source tag: the folder of fetched list_events pages, one folder per session")
