@@ -29,22 +29,25 @@ this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
 
 ## Steps
 
-1. **Say what this is**, briefly, in your own words: a 10-minute check, before the analysis, of whether the study will
-   count their messages as theirs; it reads their logs on this machine only, costs nothing, and sends nothing
-   anywhere. Then ask the questions in step 2.
+1. **Show the opening text.** Your whole first message is the text inside the fence below, copied exactly: no greeting,
+   summary or explanation before or after it, and no rewording or additions. Do not show the fence itself.
 
-2. **Interview.** Ask these together, as a short numbered list, and let them answer in their own words:
-   1. How do your instructions reach your agents? Any of:
-      - typing into the agent's terminal or app;
-      - a message board or chat between you and your agents (for example a channel plugin);
-      - a Slack, Discord or other chat bridge;
-      - an orchestrator or a script that starts agents or sends them prompts (`claude -p`, the Agent SDK, tmux
-        send-keys, a wrapper around the terminal);
-      - another setup we might not have thought of: please describe it.
+   ````markdown
+   **Check my setup**
+
+   This is a 5–10 minute setup to make sure that the study will count your messages correctly as yours. It reads your logs on this machine only, costs nothing, and sends nothing anywhere.
+
+   Please answer any of the below that seem applicable:
+
+   1. How do your instructions reach your agents? For example: typing into the agent's terminal or app, a message board or chat between you and your agents, a Slack or Discord bridge, an orchestrator or script that starts agents or sends them prompts (`claude -p`, the Agent SDK, tmux send-keys), or another setup we might not have thought of.
    2. Do your agents send messages to each other, and how?
    3. Do you post one message to several agents at once?
-   4. Does anything type prompts into an agent's terminal for you, so that they look typed?
+   4. Does anything type prompts into an agent's terminal for you?
    5. Do you use agents on more than one machine?
+   ````
+
+2. **Read their answers.** Short or partial answers are fine: do not ask the questions again. Ask a follow-up only
+   when step 3 needs it to place a group of messages.
 
    If they only ever type into the terminal, tell them they don't need this check, and that they can say "analyse my
    logs". Stop here.

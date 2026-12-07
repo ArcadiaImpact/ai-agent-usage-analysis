@@ -530,7 +530,7 @@ def estimate_message(est, last_day, slack_none=False, low_memory=False, tag=Fals
         lines.append(f"**Most of the turns in your logs ({round(100 * est['not_typed_share'])}%) were started by something "
                      "other than you typing:** another agent, a script or a schedule. If you send your agents instructions "
                      "some other way (a message board, a Slack bridge, an orchestrator, scripts), the study would count "
-                     "those as not yours. If so, answer **no** below and say **check my setup** first: it takes about 10 "
+                     "those as not yours. If so, answer **no** below and say **check my setup** first: it takes 5 to 10 "
                      "minutes and costs nothing. Then run this skill again.")
     lines.append("Shall I start?")
     return "\n\n".join(lines)
