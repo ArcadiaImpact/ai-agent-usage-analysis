@@ -387,7 +387,7 @@ def call_cost(model, u):
 
 def _ledger(model, u, cost, ok):
     """One line in work/judge_ledger.jsonl for a judge request the API answered, and so billed, whether or not its
-    answer was used: the model, the token counts the API reported (under Claude's names for both companies) and their
+    answer was used: the model asked for, the model the reply says answered (served_model), the token counts the API reported (under Claude's names for both companies) and their
     cost at the list prices in study_config.json. Numbers only. This is what the analysis itself cost (analysis_cost):
     a judge record can be dropped or replaced later, the request was still paid for."""
     if not u:
@@ -397,6 +397,9 @@ def _ledger(model, u, cost, ok):
     rec = dict(at=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), model=model, ok=bool(ok), cost=round(cost or 0.0, 6), **tokens)
     if u.get("reasoning_tokens"):
         rec["reasoning_tokens"] = int(u["reasoning_tokens"])   # OpenAI: part of output_tokens, not added to it
+    for k in ("served_model", "served_by"):   # what the reply says answered: the API's own model id, and OpenRouter's provider
+        if u.get(k):
+            rec[k] = str(u[k])[:100]
     try:
         with _LEDGER_LOCK, open(LEDGER, "a") as fh:
             fh.write(json.dumps(rec) + "\n")

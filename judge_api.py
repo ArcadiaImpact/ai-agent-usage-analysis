@@ -260,6 +260,16 @@ def _usage_openai(u):
             "reasoning_tokens": (u.get("output_tokens_details") or {}).get("reasoning_tokens") or 0}
 
 
+def _served(usage, d):
+    """Adds to a call's usage the model the reply says answered (served_model: the API's own id, which can be more exact
+    than the name asked for, such as a dated checkpoint) and, from OpenRouter, the company that served it (served_by).
+    Kept on the ledger line so a later change behind a model name can be seen (2026-12-07)."""
+    for k, v in (("served_model", d.get("model")), ("served_by", d.get("provider"))):
+        if isinstance(v, str) and v:
+            usage[k] = v
+    return usage
+
+
 NUDGE = f"Call the {TOOL_NAME} tool now with your final answer."
 
 
@@ -279,7 +289,7 @@ def call(system, schema, prompt, model, effort, timeout, key, on_busy=None, slee
         raise BadKey("no API key")
     if provider_of(key) == "openai":
         d = _post(request_body_openai(system, schema, prompt, model, effort), timeout, key, on_busy, sleep, "openai")
-        usage = _usage_openai(d.get("usage") or {})
+        usage = _served(_usage_openai(d.get("usage") or {}), d)
         try:
             return _answer_openai(d), usage
         except ApiError as e:
@@ -288,12 +298,12 @@ def call(system, schema, prompt, model, effort, timeout, key, on_busy=None, slee
     provider = provider_of(key)   # anthropic, or openrouter: the same Messages request and reply
     body = (request_body_openrouter if provider == "openrouter" else request_body)(system, schema, prompt, model, effort)
     d = _post(body, timeout, key, on_busy, sleep, provider)
-    usage = d.get("usage") or {}
+    usage = _served(dict(d.get("usage") or {}), d)
     try:
         if "tools" in body and d.get("stop_reason") == "end_turn" and not any(b.get("type") == "tool_use" for b in d.get("content") or []):
             body = dict(body, messages=body["messages"] + [{"role": "assistant", "content": d["content"]}, {"role": "user", "content": NUDGE}])
             d = _post(body, timeout, key, on_busy, sleep, provider)
-            usage = _add(usage, d.get("usage") or {})
+            usage = _served(_add(usage, d.get("usage") or {}), d)
         return _answer(d), usage
     except ApiError as e:
         e.usage = usage
