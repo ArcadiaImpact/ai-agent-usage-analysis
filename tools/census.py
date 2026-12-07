@@ -27,6 +27,8 @@ HANDLING = {
     "record:file-history-snapshot": ("ignored", "file backup bookkeeping for undo"),
     "record:queue-operation": ("ignored", "queue bookkeeping; the delivered message is the queued_command attachment"),
     "record:last-prompt": ("ignored", "a copy of the latest prompt for the UI"),
+    "record:agent-setting": ("ignored", "the name of the agent definition the session runs as (e.g. a plugin's helper agent); "
+                                        "no conversation text (reviewed 2026-12-07)"),
     "system:turn_duration": ("read", "agent working time per turn"),
     "system:compact_boundary": ("read", "marks a compaction; links a continued session to its parent"),
     "attachment:queued_command": ("read", "messages sent while the agent works (since 2026-11-26)"),
@@ -37,6 +39,8 @@ HANDLING = {
     "origin:human": ("read", "typed by the person"),
     "origin:peer": ("read", "from another agent or session: shown as not typed by the person"),
     "origin:coordinator": ("read", "as peer"),
+    "origin:channel": ("read", "a message delivered by a channel plugin (a message board, a chat bridge): counted as another "
+                               "agent's unless the participant's sender rules say otherwise (check-my-setup, 2026-12-07)"),
     "origin:task-notification": ("read", "shown as text the coding tool added; starts no turn"),
     "turnOrigin:human": ("read", "a turn the person started"),
     "turnOrigin:sdk": ("read", "a turn a script started"),
