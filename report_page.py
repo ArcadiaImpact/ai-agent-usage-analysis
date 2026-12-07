@@ -1169,7 +1169,7 @@ COPY = dict(
                   "If a single value fails, the export stops and no share file is written. The error message shows the column that failed and never shows the value."],
     share_stay="What stays on your machine:",
     share_check="The folder is {where}. For more details on every field in these files, open {details} in the same folder as this page. It also shows your first rows exactly as they would be shared. Open the files and look before you share anything.",
-    share_cost="The judge model calls for this analysis cost {judge_cost} at API list prices. They were billed to the API key your organisation gave you for this study, and Arcadia Impact reimburses your organisation.",
+    share_cost="The judge model calls for this analysis cost {judge_cost} at API list prices. They were billed to your study API key, and Arcadia Impact covers the cost.",
     tag_toggle="Include my Slack threads with Claude",
     tag_note="{tag_tasks} of your tasks come from Slack threads with Claude. This page leaves them out unless you switch this on. A thread holds only the messages, so those tasks have no token, cost or tool-call data.",
     footer="Made on your machine from your own logs. This page is yours. It is not in the share folder and is never uploaded.",

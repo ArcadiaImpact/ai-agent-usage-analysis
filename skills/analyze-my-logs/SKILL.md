@@ -1,6 +1,6 @@
 ---
 name: analyze-my-logs
-description: Analyse the participant's own Claude Code and Codex logs locally for the Arcadia Impact Alignment Team handoff study, on the API key their organisation gave them for this study (Arcadia Impact reimburses the cost), then show them a summary and prepare a folder of numbers, times and fixed labels they can choose to share. Use when someone asks to run the log analysis, the handoff study or survey, "analyse my logs", or to prepare their results for the research team.
+description: Analyse the participant's own Claude Code and Codex logs locally for the Arcadia Impact Alignment Team handoff study, on the participant's study API key (from their organisation or from Arcadia Impact, which covers the cost), then show them a summary and prepare a folder of numbers, times and fixed labels they can choose to share. Use when someone asks to run the log analysis, the handoff study or survey, "analyse my logs", or to prepare their results for the research team.
 ---
 
 CCUSAGE-KIT-RUN
@@ -29,7 +29,7 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
 - **Run `key-save` yourself only with `--pasted`, for a key they pasted.** Without it, it only works in the
   participant's own terminal.
 - **No key, no analysis.** If `key-check` fails, stop. Never suggest running the analysis on the participant's own
-  Claude plan or a personal API key: only the API key their organisation gave them for this study, saved with `key-save`.
+  Claude plan or on any other key: only their study API key, from their organisation or from Arcadia Impact, saved with `key-save`.
 - Do not open, quote or summarise files in the `work` folder, and do not read the participant's transcripts yourself.
 - Never upload anything, and never suggest sharing anything other than the zip file the report step builds.
 - **Slack: do only what step 2 says.** Never read direct messages. Do not quote, summarise or comment on Slack messages
@@ -55,8 +55,8 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
    **How it works:**
 
    - **Your logs stay on this machine.** Raw logs never reach the Arcadia Impact Alignment Team.
-   - **API cost.** To label your work, the text of your logs (and of your Slack threads, if included) is sent to the API of the company that issued the API key your organisation gave you for this study: Anthropic's for an Anthropic key, OpenRouter's for an OpenRouter key (it passes the text on to Anthropic only; Anthropic may keep it for a limited time under its standard API terms), OpenAI's for an OpenAI key. Text that looks like a password or API key is removed first. Arcadia Impact reimburses your organisation.
-   - **Slack, if you agree.** The threads you started with @Claude in the last 30 days, in public and private channels, are analysed like your logs, and their results are marked as Slack threads. Messages other people wrote are redacted, and direct messages are never read. The messages stay on your machine. Reading in Slack messages has to use your currently active Claude plan, but analysing them is done using the API key your organisation gave you for this study.
+   - **API cost.** To label your work, the text of your logs (and of your Slack threads, if included) is sent to the API of the company that issued your study API key: Anthropic's for an Anthropic key, OpenRouter's for an OpenRouter key (it passes the text on to Anthropic only; Anthropic may keep it for a limited time under its standard API terms), OpenAI's for an OpenAI key. Text that looks like a password or API key is removed first. Arcadia Impact covers the cost, so it costs you nothing.
+   - **Slack, if you agree.** The threads you started with @Claude in the last 30 days, in public and private channels, are analysed like your logs, and their results are marked as Slack threads. Messages other people wrote are redacted, and direct messages are never read. The messages stay on your machine. Reading in Slack messages has to use your currently active Claude plan, but analysing them uses your study API key.
 
    **Outputs:**
 
@@ -145,7 +145,7 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
      Slack threads in the share files, while the messages themselves stay on their machine and are not in the zip;
    - the zip file's path (the `report: zip` line): it holds the `share` folder only and sits next to the `all_outputs`
      folder, which keeps everything else. They should open the zip and look before sharing;
-   - what the analysis itself cost (the `report: cost` line): the judge calls billed to the API key their organisation gave them for this study,
+   - what the analysis itself cost (the `report: cost` line): the judge calls billed to their study API key,
      at list prices. The zip holds this figure, and the upload page fills in its cost box from it;
    - the closing line of `share-details.md`, word for word.
 

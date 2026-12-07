@@ -431,7 +431,7 @@ def estimate(args):
 
 
 MSG_START, MSG_END = "---- message for the participant ----", "---- end ----"   # the skill shows what is between, word for word
-KEY_NAME = "the API key your organisation gave you for this study"   # its name wherever a participant reads it (2026-12-01)
+KEY_NAME = "your study API key"   # its name wherever a participant reads it (2026-12-01)
 
 
 def newer_copies():
@@ -516,7 +516,7 @@ def estimate_message(est, last_day, slack_none=False, low_memory=False, tag=Fals
             else "less than $1")
     lines.append(f"Judging should cost {cost}. "
                  + ("It is billed to the organisation that owns this Slack workspace." if tag else
-                    f"It is billed to {KEY_NAME}, and Arcadia Impact reimburses your organisation."))
+                    f"It is billed to {KEY_NAME}, so it costs you nothing: Arcadia Impact covers it."))
     lines.append(f"It should take {span(est['minutes_low'], est['minutes_high'])}. It runs on its own: you don't need to "
                  "watch it, and you can do other things. Keep this machine on and awake until it finishes: plug in a laptop, "
                  "don't close its lid or let it sleep, and keep this " + AGENT_NAME + " window open. If you are connected to this "

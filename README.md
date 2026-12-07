@@ -10,8 +10,9 @@ share with us. Taking part is voluntary, and nothing reaches us unless you uploa
 
 - **Claude Code**, recently updated (`claude update`).
 - **Python 3.9 or newer** (`python3 --version`).
-- **The API key your organisation gave you for this study.** The analysis is billed to that key, and Arcadia Impact
-  reimburses your organisation. Do not use a personal key, and do not paste the key into a Claude conversation: the
+- **Your study API key.** Your organisation gives it to you or, if you signed up on your own, you get it from Arcadia
+  Impact on the study website. The analysis is billed to it, and Arcadia Impact covers the cost. Do not use any other
+  key or your Claude plan, and do not paste the key into a Claude conversation: the
   skill gives you a command to save it in your own terminal.
 - **The machine where you use Claude Code most.** The skill reads only the logs on the machine it runs on. This
   might be a remote machine, such as a cluster or cloud box you work on over SSH, rather than your laptop: if so,
@@ -47,8 +48,8 @@ and how long is left, and you can ask Claude how it is going. If it is interrupt
 stopped.
 
 **Cost:** the skill tells you the expected cost before it starts. It scales with how much text your sessions hold.
-The judge model is Claude Opus 5.5, billed to the API key your organisation gave you for this study at API list
-prices, and Arcadia Impact reimburses it.
+The judge model is Claude Opus 5.5, billed to your study API key at API list prices,
+and Arcadia Impact covers the cost.
 
 ## What you get
 
