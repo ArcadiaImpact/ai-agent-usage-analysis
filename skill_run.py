@@ -933,6 +933,13 @@ def home_relative(path):
     return "~" + p[len(home):] if len(home) > 1 and (p == home or p.startswith(home + os.sep)) else os.path.basename(p)
 
 
+def scrub_home(text):
+    """text with every mention of the home folder written as ~, so a shared file does not name the person's account.
+    Never stops the export: the path is removed and the rest goes on (2026-12-07)."""
+    home = os.path.expanduser("~").rstrip(os.sep)
+    return text.replace(home, "~") if len(home) > 1 else text
+
+
 def machine_ids():
     """This machine's random id, and the random key its session and project ids are made with (share_bundle.Ids).
     They are kept outside the results folders, next to where the judge key is kept, so that a second analysis on this
@@ -1014,13 +1021,8 @@ def build_share(cc, pl, rows, out):
                  f"{home_relative(IDS_FILE)}\n"
                  "so a second analysis here gives the same ids and the team can count each session once. Nobody without\n"
                  "that file can go back from an id to a session. Delete the file and the next analysis gets new ids.\n")
-    home = os.path.expanduser("~")
-    if len(home) > 1 and home in readme:   # a path under the home folder names the person's account (2026-12-07)
-        shutil.rmtree(tmp, ignore_errors=True)
-        raise SystemExit("privacy-check FAILED: README.txt would hold a path in your home folder, nothing was written. "
-                         "Please tell the research team.")
     with open(os.path.join(d, "README.txt"), "w") as fh:
-        fh.write(readme)
+        fh.write(scrub_home(readme))
     os.rename(tmp, final)
     print(f"privacy-check: ok. {len(table)} task rows, {len(SHARE_COLUMNS)} columns; "
           + ", ".join(f"{len(v)} {name}" for name, v in tables.items()) + "; no free text")
