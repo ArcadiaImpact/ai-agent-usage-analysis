@@ -649,7 +649,9 @@ CONVO_HEADER = (
     "A message from another person in the thread is not the researcher: it is neither the ask nor the researcher stepping in. "
     "Turn headers give the time from the researcher's message to Claude's last reply; Claude replies when it has finished, "
     "so this is roughly its working time. There are no tool counts.")
-NOT_FOR_CONVO = {"report_accuracy", "consequential_actions", "intervention_reasons"}   # not asked: no tool results (2026-11-27)
+# not asked: no tool results (2026-11-27). intervention_reasons is asked since 2026-12-07 (Rieke): it is judged from the
+# person's message and the agent's replies around it, which a thread has; see its CONVO_ADDED note
+NOT_FOR_CONVO = {"report_accuracy", "consequential_actions"}
 CONVO_ADDED = {   # added to the installed question for conversation-only tasks: (insert after this text, the addition)
     "autonomy": ("came next counts as stepping in.",   # the end of "A correction in what came next ..." (wrapped)
                  "\nHere only the conversation is visible: whether the agent handled surprises itself is known only from what "
@@ -658,6 +660,11 @@ CONVO_ADDED = {   # added to the installed question for conversation-only tasks:
                    "The deliverable is known only from the messages: what was asked and what Claude says it produced or "
                    "answered. Estimate for the deliverable as described. If Claude's description is too thin to tell what was "
                    "produced, estimate for what was asked and say so in the rationale.\n\n"),
+    "intervention_reasons": ("earlier work was wrong, that counts.",
+                             "\nHere only the conversation is visible: what the agent did is known only from its replies in the "
+                             "thread. Decide the gate and the leaf from the messages. When they show a mistake but not what kind, "
+                             "pick the general S code of the branch that fits best. Messages from other people in the thread are "
+                             "not the person's and are not listed."),
     "interventions": ("Rules:\n",
                       "- Messages from other people in the thread are not labelled. A progress note is not the agent's turn: "
                       "read Claude's last real reply before the message.\n"),
