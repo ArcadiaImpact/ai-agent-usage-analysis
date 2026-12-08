@@ -52,8 +52,9 @@ OPENAI_URL = "https://api.openai.com/v1/responses"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/messages"
 URLS = {"anthropic": API_URL, "openai": OPENAI_URL, "openrouter": OPENROUTER_URL}
 # Sent with every OpenRouter request unless judge.openrouter_provider in study_config.json says otherwise: Anthropic
-# only, no fallback to another provider, no provider that collects data, zero data retention endpoints only.
-OPENROUTER_PROVIDER = {"only": ["anthropic"], "allow_fallbacks": False, "data_collection": "deny", "zdr": True}
+# only, no fallback to another provider, no provider that collects data. Not zero data retention: OpenRouter has no
+# such endpoint at Anthropic itself, so asking for it fails every call (404 "No endpoints found matching your data policy").
+OPENROUTER_PROVIDER = {"only": ["anthropic"], "allow_fallbacks": False, "data_collection": "deny"}
 API_VERSION = "2026-10-21"
 MAX_TOKENS = 16000                 # the answers are short; thinking counts toward this too
 OPENAI_MAX_TOKENS = 32000          # reasoning counts toward this too; OpenAI's reasoning guide says to leave at least 25,000
@@ -336,9 +337,9 @@ def _post(body, timeout, key, on_busy, sleep, provider="anthropic"):
                 raise Limit(f"the account cannot pay for this call ({last})") from None
             if provider == "openai" and code == "model_not_found":   # every call would fail the same way: stop the run
                 raise BadKey(f"the key cannot use the judge model {body.get('model')}: its project may not allow the model ({last})") from None
-            if provider == "openrouter" and status == 503 and "routing" in msg.lower():   # the provider block cannot be met: never will
+            if provider == "openrouter" and ((status == 503 and "routing" in msg.lower()) or (status == 404 and "no endpoints found" in msg.lower())):   # the provider block cannot be met: never will
                 raise ApiError(f"OpenRouter has no provider for {body.get('model')} that meets the routing rules "
-                               f"(Anthropic only, no data retention; judge.openrouter_provider) ({last})") from None
+                               f"(Anthropic only; judge.openrouter_provider) ({last})") from None
             if status in (402, 429) or status >= 500:   # 402 here: OpenRouter's in-flight budget (see _cannot_pay)
                 try:
                     wait = min(LONGEST_WAIT, float(after)) if after else wait

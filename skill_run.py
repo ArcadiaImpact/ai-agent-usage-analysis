@@ -226,11 +226,12 @@ def use_key():
 
 
 COMPANY = {"anthropic": "Anthropic", "openai": "OpenAI", "openrouter": "OpenRouter"}   # whose API a key is for, as shown to the participant
-# Printed after an OpenRouter key is saved and after key-check: where the text goes on from OpenRouter, and that zero
-# data retention is not promised (the organiser's wording, 2026-12-01). Said once; the participant is not asked again.
-NOTICE = {"openrouter": "With an OpenRouter key, your logs go to OpenRouter, which passes conversations only to Anthropic, "
-                        "however OpenRouter cannot guarantee zero data retention this way: Anthropic may keep the text "
-                        "for a limited time under its standard API terms."}
+# Printed after an OpenRouter key is saved and after key-check: where the text goes on from OpenRouter, in the study
+# site's wording (2026-12-08). Said once; the participant is not asked again.
+NOTICE = {"openrouter": "With an OpenRouter key, your logs go to OpenRouter, which passes them only to Anthropic. "
+                        "Anthropic doesn't train on them, and only keeps the data for a limited time under its standard "
+                        "API terms. Prompt logging is off on our OpenRouter account, so neither we nor OpenRouter can "
+                        "read or store what the skill sends."}
 
 
 def key_company(key):
