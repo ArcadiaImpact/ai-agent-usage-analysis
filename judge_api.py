@@ -67,6 +67,11 @@ class ApiError(RuntimeError):
     usage = None
 
 
+class Refusal(ApiError):
+    """The model declined to answer on content grounds (stop reason "refusal"). The same input is declined again, so the
+    pipeline stops asking after a second try and records the item as not judged (pipeline.REFUSAL_ATTEMPTS)."""
+
+
 class Limit(RuntimeError):
     """The account is out of credit, over its spend cap, or rate-limited for longer than the waits."""
 
@@ -204,7 +209,7 @@ def _cannot_pay(provider, status, kind, msg, code, after=None):
 def _answer(d):
     stop = d.get("stop_reason")
     if stop == "refusal":
-        raise ApiError(f"the model declined to answer ({(d.get('stop_details') or {}).get('category') or 'no category'})")
+        raise Refusal(f"the model declined to answer ({(d.get('stop_details') or {}).get('category') or 'no category'})")
     if stop == "max_tokens":
         raise ApiError("the answer was cut off at the token limit")
     for b in d.get("content") or []:
@@ -236,7 +241,7 @@ def _answer_openai(d):
              for p in item.get("content") or []]
     for p in parts:
         if p.get("type") == "refusal":
-            raise ApiError(f"the model declined to answer ({str(p.get('refusal') or 'no reason given')[:200]})")
+            raise Refusal(f"the model declined to answer ({str(p.get('refusal') or 'no reason given')[:200]})")
     text = "".join(p.get("text") or "" for p in parts if p.get("type") == "output_text")
     try:
         out = json.loads(text)

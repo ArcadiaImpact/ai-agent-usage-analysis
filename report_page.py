@@ -371,7 +371,7 @@ def runtime_hours(eps):
     return sum(one(e) for e in eps if e.get("initiator", "person") not in ("script", "schedule"))
 
 
-def facts(rows, eps, agents, human_min, judge_cost=None, window_days=None, reasons=None, left_out=None):
+def facts(rows, eps, agents, human_min, judge_cost=None, window_days=None, reasons=None, left_out=None, not_judged=None):
     """Everything the report prints. rows: skill_run.joined(); eps, agents: the turns and sub-agent runs of the work
     folder; human_min: pipeline.human_minutes_all(eps). Task counts and rates use session tasks unless a line says
     otherwise: a sub-agent's time and cost are already inside the task that launched it. reasons: the intervention
@@ -424,7 +424,7 @@ def facts(rows, eps, agents, human_min, judge_cost=None, window_days=None, reaso
 
     return dict(
         window=(span[0], span[-1]) if span else None, sessions=len({r["session"] for r in ses}), tasks=len(ses),
-        subagent_tasks=len(rows) - len(ses), left_out=dict(left_out or {}), active_days=active, agent_hours=agent_h, human_hours=human_h,
+        subagent_tasks=len(rows) - len(ses), left_out=dict(left_out or {}), not_judged=dict(not_judged or {}), active_days=active, agent_hours=agent_h, human_hours=human_h,
         ratio=agent_h / human_h if human_h else None,
         # OpenAI's definition: eight hours of agent runtime are one agent workday; a researcher has one workday per calendar day
         runtime_hours=runtime, window_days=days_all, workdays=runtime / WORKDAY_H / days_all if days_all else None,
@@ -902,15 +902,18 @@ def went_wrong(leaves):
 def left_out_note(f):
     """The tasks tile's note on the session tasks left out of the page, with the task judge's reason for each kind."""
     lo = {k: n for k, n in f["left_out"].items() if n}
+    # turns the task judge has no answer for (pipeline.not_judged_turns): in no task, so counted as turns, by reason
+    unread = "".join(". " + COPY["not_judged"][k][n != 1].format(n=f"{n:,}") for k, n in sorted((f.get("not_judged") or {}).items(), reverse=True)
+                     if n and k in COPY["not_judged"])
     if not lo:
-        return COPY["left_out_none"]
+        return COPY["left_out_none"] + unread
     why = COPY["left_out_why"]
     order = [k for k in why if k in lo] + sorted(k for k in lo if k not in why)
     task = lambda n: f"{n:,} task" + ("" if n == 1 else "s")   # noqa: E731
     parts = [f"{task(lo[k])} {why.get(k, why['other'])[lo[k] != 1]}" for k in order]
     first = COPY["left_out_first"].format(n=f"{lo[order[0]]:,}", task="task" if lo[order[0]] == 1 else "tasks",
                                           was="was" if lo[order[0]] == 1 else "were", why=why.get(order[0], why["other"])[lo[order[0]] != 1])
-    return ", ".join([first] + parts[1:-1]) + (f", and {parts[-1]}" if len(parts) > 1 else "")
+    return ", ".join([first] + parts[1:-1]) + (f", and {parts[-1]}" if len(parts) > 1 else "") + unread
 
 
 def type_label(t):
@@ -981,6 +984,9 @@ COPY = dict(
     # (one task, more than one): "7 tasks were left out of this analysis as they were not AI R&D, and 1 task because its
     # work type was unclear" (the organiser, 2026-12-03)
     left_out_none="None of your tasks were left out of this analysis",
+    # (one turn, more than one); a turn is one message of yours and the agent's work on it
+    not_judged=dict(refusal=("{n} turn was not judged because the judge model declined to read it", "{n} turns were not judged because the judge model declined to read them"),
+                    error=("{n} turn was not judged because the judge calls on it failed", "{n} turns were not judged because the judge calls on them failed")),
     left_out_first="{n} {task} {was} left out of this analysis {why}",
     left_out_why=dict(not_ai_rd=("as it was not AI R&D", "as they were not AI R&D"),
                       too_little_evidence=("because its work type was unclear", "because their work type was unclear"),

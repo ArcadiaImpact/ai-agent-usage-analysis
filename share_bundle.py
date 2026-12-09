@@ -292,7 +292,8 @@ MANIFEST = OBJ(
     sessions=NUM, kit_sessions_excluded=NUM, sessions_without_person_prompt=NUM, legacy_episodes=BOOL,
     turns_by_initiator=MAP(INITIATOR, NUM), runs_by_kind=MAP(WORDS(*KINDS), NUM), runs_by_parent=MAP(WORDS(*PARENTS), NUM),
     runs_max_depth=NUM, codex_exec_launches=NUM, codex_exec_unlogged=NUM, client_versions=LIST(VERSION),
-    human_time_by_model=MAP(MODEL, NUM), constants=MAP(VOCAB, NUM))
+    human_time_by_model=MAP(MODEL, NUM), constants=MAP(VOCAB, NUM),
+    not_judged=MAP(WORDS("turns_refusal", "turns_error", "questions_refusal", "questions_error"), NUM))
 TOOL_NOTE = ("Tool names: the coding agent's built-in tools are named. For a short list of public connectors, a tool is named "
              "when its name is made of common words (get, list, message, ...) and counted as '<connector> other' when it is not. "
              "Every other connector's tools are counted together as 'mcp_other', and any other tool as 'other'.")
@@ -596,6 +597,11 @@ def build(cc, pl, I, run_id, rows):
         codex_exec_launches=meta.get("codex_exec_launches"), codex_exec_unlogged=meta.get("codex_exec_unlogged"),
         client_versions=sorted({version_name(v) for v in meta.get("cc_versions") or []}),
         human_time_by_model=dict(collections.Counter(model_name(m) for ms in pl.human_time_estimates().values() for m in ms)),
+        # what the judges have no answer for: turns in no task (left out of every table here) and questions with no value,
+        # by reason: the judge model declined on content grounds (refusal) or every attempt failed (error)
+        not_judged=dict(collections.Counter(f"turns_{why}" for why in pl.not_judged_turns().values())
+                        + collections.Counter(f"questions_{x.get('not_judged') or 'error'}" for x in
+                                              {x["key"]: x for x in pl.jl(pl.QUESTIONS)}.values() if x.get("failed") and x["task_id"] not in gone)),
         constants=dict(human_cap_min=pl.HUMAN_CAP_MIN, human_floor_min=pl.HUMAN_FLOOR_MIN, idle_gap_s=cc.WORK_GAP_S,
                        long_shell_s=cc.LONG_SHELL_S, horizon_days=pl.HORIZON_DAYS, task_judge_version=pl.TASK_JUDGE_VERSION))
     return t, manifest

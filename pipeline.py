@@ -366,7 +366,7 @@ def judge_call(system, schema, prompt, timeout=None, model=None, usage=False):
     except judge_api.ApiError as e:
         _TL.cost = call_cost(model, e.usage) if e.usage else 0.0   # an answer that could not be used was still paid for
         _ledger(model, e.usage, _TL.cost, False)
-        raise RuntimeError(f"judge error: {e}") from None
+        raise (JudgeRefused if isinstance(e, judge_api.Refusal) else RuntimeError)(f"judge error: {e}") from None
     cost = call_cost(model, u)
     _TL.cost = cost   # spent even if the answer is then rejected
     _ledger(model, u, cost, True)
@@ -418,8 +418,18 @@ class KeyRefused(UsageLimit):
 STOP = threading.Event()   # set when a limit is hit: the remaining calls of the step are skipped
 
 
+class JudgeRefused(RuntimeError):
+    """The judge model declined to answer this call on content grounds (judge_api.Refusal)."""
+
+
+REFUSAL_ATTEMPTS = 2   # a declined input is declined again: after the second refusal the item is not asked a third time
+DECLINED = "the model declined to answer"   # judge_api's wording, for failures logged before refusals were marked
+
+
 class GaveUp(RuntimeError):
-    """A judge call failed max_attempts_total times over all runs: it is recorded as failed and not tried again."""
+    """A judge call failed max_attempts_total times over all runs, or the judge model declined it REFUSAL_ATTEMPTS
+    times: it is recorded as failed and not tried again. why: "refusal" or "error", kept on the record as not_judged."""
+    why = "error"
 
 
 _TL = threading.local()   # the cost of the latest judge call in this thread, kept when a check on its answer fails
@@ -432,19 +442,42 @@ def max_attempts_total():
     return j.get("max_attempts_total") or 2 * j["attempts_per_call"]
 
 
+def _fail_counts():
+    """Failed attempts per call key, and under ("refusal", key) those where the judge model declined. Held with _FAIL_LOCK."""
+    if FAILURES not in _FAILS:
+        c = _FAILS[FAILURES] = collections.Counter()
+        for x in jl(FAILURES):
+            c[x["key"]] += 1
+            if x.get("refusal") or DECLINED in str(x.get("error")):
+                c["refusal", x["key"]] += 1
+    return _FAILS[FAILURES]
+
+
 def failed_attempts(key):
     """How many attempts at this call have failed so far, over all runs (work/judge_failures.jsonl)."""
     with _FAIL_LOCK:
-        if FAILURES not in _FAILS:
-            _FAILS[FAILURES] = collections.Counter(x["key"] for x in jl(FAILURES))
-        return _FAILS[FAILURES][key]
+        return _fail_counts()[key]
+
+
+def refusals(key):
+    """How many of them the judge model declined."""
+    with _FAIL_LOCK:
+        return _fail_counts()["refusal", key]
+
+
+def why_failed(key):
+    """Why a call was given up: "refusal" (the judge model declined it REFUSAL_ATTEMPTS times) or "error"."""
+    return "refusal" if refusals(key) >= REFUSAL_ATTEMPTS else "error"
 
 
 def record_failure(key, what, err, cost):
+    refused = isinstance(err, JudgeRefused)
     with _FAIL_LOCK:
-        _FAILS.setdefault(FAILURES, collections.Counter(x["key"] for x in jl(FAILURES)))[key] += 1
+        c = _fail_counts()
+        c[key] += 1
+        c["refusal", key] += refused
         with open(FAILURES, "a") as fh:
-            fh.write(json.dumps(dict(key=key, what=what, error=str(err)[:500], cost=cost, model=judge_model(),
+            fh.write(json.dumps(dict(key=key, what=what, error=str(err)[:500], cost=cost, model=judge_model(), **({"refusal": True} if refused else {}),
                                      at=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))) + "\n")
 
 
@@ -452,11 +485,19 @@ def with_retries(fn, what, key=None):
     """Call fn (a judge call and the checks on its answer) up to attempts_per_call times in this run. Every failed
     attempt is logged with its cost in work/judge_failures.jsonl. key names the call (with its input signature, so a
     changed input starts afresh); once it has failed max_attempts_total times over all runs (default: twice
-    attempts_per_call), GaveUp is raised and the caller records the item as failed instead of trying again."""
+    attempts_per_call), GaveUp is raised and the caller records the item as failed instead of trying again. A call the
+    judge model declined on content grounds is given up sooner, in the same run: after REFUSAL_ATTEMPTS refusals."""
     key = key or what
+
+    def gave_up(err=None):
+        why = why_failed(key)
+        ex = GaveUp(f"{what}: " + (f"the judge model declined it {refusals(key)} times, not judged" if why == "refusal" else
+                                   f"gave up after {failed_attempts(key)} failed attempts") + (f": {err}" if err else ""))
+        ex.why = why
+        return ex
     left = max_attempts_total() - failed_attempts(key)
-    if left <= 0:
-        raise GaveUp(f"{what}: gave up after {failed_attempts(key)} failed attempts")
+    if left <= 0 or refusals(key) >= REFUSAL_ATTEMPTS:
+        raise gave_up()
     err = None
     for _ in range(min(cc.CFG["judge"]["attempts_per_call"], left)):
         _TL.cost = 0.0
@@ -467,8 +508,10 @@ def with_retries(fn, what, key=None):
         except Exception as ex:   # noqa: BLE001  any failure, up to N attempts
             err = ex
             record_failure(key, what, ex, getattr(_TL, "cost", 0.0))
-    if failed_attempts(key) >= max_attempts_total():
-        raise GaveUp(f"{what}: gave up after {failed_attempts(key)} failed attempts: {err}")
+            if refusals(key) >= REFUSAL_ATTEMPTS:
+                break
+    if failed_attempts(key) >= max_attempts_total() or refusals(key) >= REFUSAL_ATTEMPTS:
+        raise gave_up(err)
     raise RuntimeError(f"{what}: {err}")
 
 
@@ -1100,8 +1143,8 @@ def judge_units(units, out_path, subagent, context_of, label):
     def run_unit(chunks):
         prev, prev_prompt, spent = None, None, 0.0
         for key, chunk in chunks:
-            if key in done:
-                prev, prev_prompt = task_context(done[key]["tasks"][-1]), chunk[-1].get("prompt")
+            if key in done:   # a part given up in an earlier run has no tasks: the next part starts afresh, as it did then
+                prev, prev_prompt = (task_context(done[key]["tasks"][-1]), chunk[-1].get("prompt")) if done[key]["tasks"] else (None, None)
                 continue
             uid = key.rsplit(":", 1)[0]
             context = convo(key) + context_of(uid, prev)
@@ -1123,7 +1166,7 @@ def judge_units(units, out_path, subagent, context_of, label):
                 tasks, cost, u = with_retries(once, f"task judge on {key}", f"tasks:{key}|{sig(key)}")
             except GaveUp as ex:   # recorded as failed: its turns are left out of the tasks; the next part starts afresh
                 print(f"{label}: {ex}; its {len(chunk)} turn(s) are left out", flush=True)
-                append(out_path, lock, dict(key=key, v=TASK_JUDGE_VERSION, sig=sig(key), failed=True,
+                append(out_path, lock, dict(key=key, v=TASK_JUDGE_VERSION, sig=sig(key), failed=True, not_judged=ex.why,
                                             episode_ids=[e["id"] for e in chunk], tasks=[], cost=0.0))
                 prev, prev_prompt = None, None
                 continue
@@ -1153,10 +1196,10 @@ def step_tasks():
     ctx = lambda uid, prev: f"Context — previous part of this session ended with task: {prev or '(none; session start)'}"
     if judge_units(session_units(), JUDGED_TASKS, False, ctx, "tasks"):
         raise SystemExit("tasks: some sessions are not judged yet; run again before the later steps")
-    gone = [r for r in jl(JUDGED_TASKS) if r.get("failed")]
+    gone = collections.Counter(not_judged_turns().values())
     if gone:
-        print(f"tasks: the judge gave up on {len(gone)} part(s) of sessions; their {sum(len(r['episode_ids']) for r in gone)} "
-              f"turn(s) are left out of the tasks (work/judge_failures.jsonl)", flush=True)
+        print(f"tasks: {sum(gone.values())} turn(s) are not judged and left out of the tasks and of every number: {gone['refusal']} the judge "
+              f"model declined to read, {gone['error']} whose calls failed (work/judge_failures.jsonl)", flush=True)
     write_tasks()
 
 
@@ -1526,6 +1569,14 @@ def artefact_hints(turns):
     return out
 
 
+def not_judged_turns():
+    """Turn id -> why the task judge has no answer for it: "refusal" (the judge model declined its part of the session)
+    or "error" (every attempt failed). Such turns are in no task. What they were is unknown, so like the turns of a
+    task with no task code they are left out of the report and the share files, and counted as not judged."""
+    return {i: r.get("not_judged") or why_failed(f"tasks:{r['key']}|{r.get('sig')}")
+            for r in jl(JUDGED_TASKS) if r.get("failed") for i in r["episode_ids"]}
+
+
 def left_out(rows=None, labels=None):
     """Task ids left out of everything after the task judge (2026-12-01): tasks with no task code ("0": not AI R&D, too
     little evidence, or AI R&D with no matching code), and sub-agent runs launched from a task that is left out, up
@@ -1535,9 +1586,13 @@ def left_out(rows=None, labels=None):
     rows = jl(TASKS) if rows is None else rows
     labels = labels or {}
     by = {r["task_id"]: r for r in rows}
+    unread = not_judged_turns()   # a run launched in a turn the task judge has no answer for goes with that turn
+    orphans = {a["id"] for a in jl(AGENTS) if (a.get("launch_episode") or a.get("episode")) in unread} if unread else set()
 
     def gone(r, seen):
         if labels.get(r["task_id"], r.get("subtask")) == "0":
+            return True
+        if r["kind"] == "subagent" and not r.get("parent_task") and r.get("unit") in orphans:
             return True
         p = r.get("parent_task") if r["kind"] == "subagent" else None
         return bool(p and p in by and p not in seen and gone(by[p], seen | {r["task_id"]}))
@@ -1549,7 +1604,7 @@ def left_out_parts(rows=None):
     left-out sub-agent tasks."""
     rows = jl(TASKS) if rows is None else rows
     gone = left_out(rows)
-    return (gone, {i for r in rows if r["task_id"] in gone and r["kind"] == "session" for i in r["episode_ids"]},
+    return (gone, {i for r in rows if r["task_id"] in gone and r["kind"] == "session" for i in r["episode_ids"]} | set(not_judged_turns()),
             {r["unit"] for r in rows if r["task_id"] in gone and r["kind"] == "subagent"})
 
 
@@ -1688,7 +1743,7 @@ def step_lasting():
             got, cost = with_retries(once, f"lasting stage 1 {key}", f"lasting1:{key}|{sig}")
         except GaveUp as ex:   # its targets get no outcome verdict
             print(f"lasting stage 1: {ex}", flush=True)
-            append(LASTING1, lock, dict(key=key, sig=sig, failed=True, cost=0.0, failed_tasks=[t["task_id"] for t in b], verdicts=[]))
+            append(LASTING1, lock, dict(key=key, sig=sig, failed=True, not_judged=ex.why, cost=0.0, failed_tasks=[t["task_id"] for t in b], verdicts=[]))
             return 0.0
         append(LASTING1, lock, dict(key=key, sig=sig, **judged_by(), cost=cost, chars=len(prompt), n_evidence=n_ev,
                                     verdicts=[dict(got[t["task_id"]], days_of_evidence=days_left(t)) for t in b]))
@@ -1768,7 +1823,7 @@ def step_lasting():
                                      f"lasting2:{t}|{sig2[t]}")
         except GaveUp as ex:   # stage 1's verdict stands
             print(f"lasting stage 2: {ex}", flush=True)
-            append(LASTING2, lock, dict(key=t, sig=sig2[t], reason=want[t], failed=True, cost=0.0))
+            append(LASTING2, lock, dict(key=t, sig=sig2[t], reason=want[t], failed=True, not_judged=ex.why, cost=0.0))
             return 0.0
         append(LASTING2, lock, dict(key=t, sig=sig2[t], reason=want[t], **judged_by(), cost=cost, chars=len(p2[t]),
                                     days_of_evidence=days_left(by_id[t]), **out))
@@ -2591,7 +2646,7 @@ def ask_questions(only, out_path, label):
             value, out, cost, u = with_retries(once, f"question {q} on {r['task_id']}", f"question:{r['task_id']}|{q}|{sig(r['task_id'], q)}")
         except GaveUp as ex:   # recorded as failed (no value), not asked again
             print(f"{label}: {ex}", flush=True)
-            rec = dict(base, value=None, items=[], rationale="judge failed", failed=True, cost=0.0, cache_read=0, cache_write=0)
+            rec = dict(base, value=None, items=[], rationale="judge failed", failed=True, not_judged=ex.why, cost=0.0, cache_read=0, cache_write=0)
             append(out_path, lock, rec)
             if q == "interventions":
                 ivs[r["task_id"]] = rec
@@ -2775,10 +2830,11 @@ def doctor():
     if rows:
         sess = [r for r in rows if r["kind"] == "session"]
         held = collections.Counter(i for r in sess for i in r["episode_ids"])
-        gone = {i for r in jl(JUDGED_TASKS) if r.get("failed") for i in r["episode_ids"]}
+        unread = not_judged_turns()
+        gone = set(unread)
         missing = [i for i in by_id if held[i] == 0 and i not in gone]
         twice = [i for i, n in held.items() if n > 1]
-        check("turns in no session task", len(missing), not missing, 0, f"{len(gone)} left out after the judge gave up" if gone else "")
+        check("turns in no session task", len(missing), not missing, 0, f"{len(gone)} left out, not judged ({sum(1 for i in gone if unread.get(i) == 'refusal')} declined by the judge model)" if gone else "")
         check("turns in more than one task", len(twice), not twice, 0)
         agents = jl(AGENTS)
         runs = {a["id"] for a in agents}
@@ -2801,7 +2857,9 @@ def doctor():
         check("questions missing on tasks the questions step covers", gaps, gaps == 0, 0,
               "a task with no answer at all counts too (2026-11-27)")
         failed = collections.Counter(x["question"] for x in q.values() if x.get("failed"))
-        check("questions the judge gave up on", sum(failed.values()), True, "small", dict(failed) and json.dumps(dict(failed)))
+        declined = sum(1 for x in q.values() if x.get("failed") and x.get("not_judged") == "refusal")
+        check("questions the judge gave up on", sum(failed.values()), True, "small",
+              dict(failed) and json.dumps(dict(failed)) + (f"; {declined} declined by the judge model" if declined else ""))
         nulls = sum(1 for x in q.values() if not x.get("no_call") and not x.get("failed") and x.get("value") is None)
         check("answered questions with no value", nulls, nulls == 0, 0)
         # 6. blocks: a trimmed block should use most of its budget
@@ -2991,13 +3049,13 @@ def step_outputs():
                         print(f"outputs: {wk}: {repaired} of {len(rs)} task numbers missing or repeated in the answer, repaired", flush=True)
                 except GaveUp as ex:   # each task its own output, marked failed
                     print(f"outputs: {ex}; each task of {wk} is its own output", flush=True)
-                    outs, cost, gave_up = [dict(id="new", title=r_["title"], tasks=[i]) for i, r_ in enumerate(rs, 1)], 0.0, True
+                    outs, cost, gave_up = [dict(id="new", title=r_["title"], tasks=[i]) for i, r_ in enumerate(rs, 1)], 0.0, ex.why
             fixes = merge_linked(outs, num, links)
             for o in sorted(outs, key=lambda o: min(o["tasks"])):
                 if o["id"] == "new":
                     counter += 1
                     o["id"] = f"O{counter:04d}"
-            rec = dict(week=wk, sig=sig, cost=cost, merged_by_link=fixes, **({"repaired_tasks": repaired} if repaired else {}), **(judged_by() if cost else {}), **({"failed": True} if gave_up else {}),
+            rec = dict(week=wk, sig=sig, cost=cost, merged_by_link=fixes, **({"repaired_tasks": repaired} if repaired else {}), **(judged_by() if cost else {}), **({"failed": True, "not_judged": gave_up} if gave_up else {}),
                        outputs=[dict(id=o["id"], title=o["title"], carried=o["id"] in old_ids,
                                      task_ids=[rs[i - 1]["task_id"] for i in sorted(o["tasks"])]) for o in outs])
             spent += cost

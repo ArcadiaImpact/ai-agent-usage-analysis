@@ -1286,6 +1286,7 @@ def report_facts(pl, rows, tag=True):
         logs = lambda session: share_bundle.source_of(session) != "claude_tag"   # noqa: E731
         rows, eps = [r for r in rows if logs(r["session"])], [e for e in eps if logs(e["session"])]
     human_min = pl.human_minutes_all(eps)   # before the turns of left-out tasks go: the gaps are between real turns
+    unread = collections.Counter(why for i, why in pl.not_judged_turns().items() if i in {e["id"] for e in eps})
     _, gone_turns, gone_runs = pl.left_out_parts()
     eps = [e for e in eps if e["id"] not in gone_turns]
     agents = [a for a in agents if a["id"] not in gone_runs]
@@ -1300,7 +1301,8 @@ def report_facts(pl, rows, tag=True):
     reasons = collections.Counter(r.get("zero_reason") if r.get("zero_reason") in pl.ZERO_REASONS[1:] else "other"
                                   for r in every if r["task_id"] in gone and r["kind"] == "session" and (tag or logs(r["session"])))
     return report_page.facts(rows, eps, agents, human_min, cost, window_days=days,
-                             reasons=intervention_reasons(pl), left_out=reasons)
+                             reasons=intervention_reasons(pl), left_out=reasons,
+                             not_judged=unread)
 
 
 def has_tag(rows):
