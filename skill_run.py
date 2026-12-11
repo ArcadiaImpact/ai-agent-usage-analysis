@@ -994,7 +994,7 @@ def build_share(cc, pl, rows, out):
     summary = dict(kit_version=cc.KIT_VERSION, study_id=cc.STUDY_ID, judge_model=pl.judged_model(), judge_effort=cc.JUDGE_EFFORT,
                    config_sha256=config_hash(cc), run_id=rid, machine_id=machine["machine_id"], share_schema=manifest["share_schema"],
                    source=source_of(out), window=dict(since=meta["since"], until=meta["until"]), test_run_days=test_days(out),
-                   **split_totals(rows, tag=source_of(out) == "tag"),
+                   **split_totals(rows, tag=source_of(out) == "tag", left=left_out_rows(pl)),
                    judge_cost_usd=pl.analysis_cost()["usd"], analysis_cost=analysis_cost_shared(pl),
                    sender_rules=meta.get("sender_rules"), manifest=manifest)
     bad += check_summary(summary) + share_bundle.problems(tables, manifest)
@@ -1013,7 +1013,7 @@ def build_share(cc, pl, rows, out):
                  "labels only.\n\n"
                  f"{'tasks_share.csv':<28} one row per task\n"
                  + "".join(f"{name + '_share.jsonl':<28} {what}\n" for name, (what, _) in share_bundle.TABLES.items())
-                 + f"{'summary_share.json':<28} totals, the study settings, a random id for this export (run_id), a random id\n"
+                 + f"{'summary_share.json':<28} totals (with how many tasks were left out, by reason), the study settings, a random id for this export (run_id), a random id\n"
                  f"{'':<28} for this machine (machine_id: the same in every export made on it) and a manifest of this export\n\n"
                  "Columns of tasks_share.csv:\n" + "".join(f"  {c}: {COLUMN_HELP[c]}\n" for c in SHARE_COLUMNS)
                  + "\n" + "\n".join(share_bundle.readme()) + "\n"
@@ -1043,17 +1043,45 @@ def config_hash(cc):
 
 # ---------------------------------------------------------------- the numbers behind the summary
 
-def split_totals(rows, tag=False):
+def split_totals(rows, tag=False, left=()):
     """summary_share.json's totals. A local run: `totals` counts the coding-agent logs only, and the Slack threads with
     Claude (source claude_tag, much weaker evidence) have totals of their own, `totals_claude_tag`, never mixed in. A
-    Claude Tag run (estimate --source tag) is all threads: `totals` counts them, and says so in the summary's source."""
+    Claude Tag run (estimate --source tag) is all threads: `totals` counts them, and says so in the summary's source.
+    left: the task rows left out after the task judge (left_out_rows), counted in each totals' left_out."""
     if tag:
-        return dict(totals=totals(rows))
+        return dict(totals=dict(totals(rows), left_out=left_out_totals(left)))
     is_tag = lambda r: share_bundle.source_of(r["session"]) == "claude_tag"   # noqa: E731
-    out = dict(totals=totals([r for r in rows if not is_tag(r)]))
-    if any(is_tag(r) for r in rows):
-        out["totals_claude_tag"] = totals([r for r in rows if is_tag(r)])
+    out = dict(totals=dict(totals([r for r in rows if not is_tag(r)]), left_out=left_out_totals([r for r in left if not is_tag(r)])))
+    if any(is_tag(r) for r in rows) or any(is_tag(r) for r in left):
+        out["totals_claude_tag"] = dict(totals([r for r in rows if is_tag(r)]), left_out=left_out_totals([r for r in left if is_tag(r)]))
     return out
+
+
+LEFT_OUT_REASONS = ("not_ai_rd", "too_little_evidence", "ai_rd_no_match")   # pipeline.ZERO_REASONS without "none"
+
+
+def left_out_rows(pl):
+    """The task rows left out after the task judge (pipeline.left_out): tasks given no task code ("0") and the sub-agent
+    tasks launched from them. They are in no share table; summary_share.json counts them (left_out_totals)."""
+    every = pl.jl(pl.TASKS)
+    gone = pl.left_out(every)
+    return [r for r in every if r["task_id"] in gone]
+
+
+def left_out_totals(left):
+    """Counts only, for summary_share.json (2026-12-11, the organiser): the session tasks left out, by the task judge's
+    zero_reason, with their agent and active hours, and how many sub-agent tasks went with them. Without it an upload
+    cannot tell 0 left-out tasks from 40, nor how many were AI R&D the taxonomy has no code for (ai_rd_no_match)."""
+    ses = [r for r in left if r["kind"] == "session"]
+    by = collections.defaultdict(list)
+    for r in ses:
+        by[r.get("zero_reason") if r.get("zero_reason") in LEFT_OUT_REASONS else "other"].append(r)
+    return dict(tasks=len(ses), subagent_tasks=len(left) - len(ses),
+                agent_hours=round(sum(r.get("agent_min") or 0 for r in ses) / 60, 2),
+                human_active_hours=round(sum(r.get("human_active_min") or 0 for r in ses) / 60, 2),
+                by_reason={k: dict(tasks=len(v), agent_hours=round(sum(r.get("agent_min") or 0 for r in v) / 60, 2),
+                                   human_active_hours=round(sum(r.get("human_active_min") or 0 for r in v) / 60, 2))
+                           for k, v in sorted(by.items())})
 
 
 def totals(rows):
@@ -1100,7 +1128,7 @@ def share_section(table, out):
         rows = open(os.path.join(out, "share", f"{name}_share.jsonl")).read().splitlines()
         first[name] = rows[:1]
         lines.append(f"- `{name}_share.jsonl`: {len(rows)} rows, {what}; numbers, times and fixed labels only")
-    lines += ["- `summary_share.json`: the totals above, the study settings, what the analysis itself cost in judge calls (in all, by model and by company), if you saved sender rules with check my setup how many messages they relabelled (counts only, not the rules), a random run id and a manifest of this export",
+    lines += ["- `summary_share.json`: the totals above, how many tasks were left out of the analysis and why (counts and hours only), the study settings, what the analysis itself cost in judge calls (in all, by model and by company), if you saved sender rules with check my setup how many messages they relabelled (counts only, not the rules), a random run id and a manifest of this export",
               "- `README.txt`: what every column and field means", "", "**Every column in `tasks_share.csv`:**", ""]
     lines += [f"- `{c}`: {COLUMN_HELP[c]}" for c in SHARE_COLUMNS]
     lines += ["", "**Your first rows, exactly as they would be shared:**", "", "```"]
