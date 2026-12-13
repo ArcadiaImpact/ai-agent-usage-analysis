@@ -76,7 +76,10 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
       enabled the Slack connector, they connect their own Slack account at claude.ai > Customize > Connectors, they must
       be signed in to Claude Code with their claude.ai account (not an API key), and then start a new session and run
       this skill again. Ask whether to carry on without Slack; if yes, go to step 3.
-   2. Run `slack-brief` (add `--days N` on a test run, the same N as `estimate --days`). Start **one helper** with the
+   2. Run `slack-brief` (add `--days N` on a test run, the same N as `estimate --days`), as a command of its own. If
+      it prints `SLACK-GATE-OFF`, the check that keeps the helper to reading Slack is not running: do not start the
+      helper and do not read Slack yourself, tell the participant what it printed, and ask whether to carry on
+      without Slack; if yes, go to step 3. Otherwise start **one helper** with the
       Agent tool, as this plugin's `slack-reader` agent (`subagent_type: "agent-logs-analysis:slack-reader"`, with no
       `model` argument: the agent is pinned to Claude Haiku 5.5), and give it the text `slack-brief` printed, word for
       word, as its whole task. Start it only as that agent, never as a general helper: `slack-reader` can use the
