@@ -35,7 +35,8 @@ def load_config(path=os.path.join(HERE, "study_config.json")):
                "judge": {"model", "openai_model", "openrouter_model", "openrouter_provider", "effort", "episodes_per_call", "parallel_calls", "attempts_per_call", "max_attempts_total",
                          "timeout_seconds", "human_time_models"},
                "timing": {"idle_gap_minutes", "hours_per_workday"},
-               "validation": {"n_tasks", "min_prompts_per_task", "seed"}, "prices_usd_per_mtok": None}
+               "validation": {"n_tasks", "min_prompts_per_task", "seed"}, "prices_usd_per_mtok": None,
+               "speed_price_multipliers": None}
     for k, v in cfg.items():
         if k not in allowed:
             raise ValueError(f"study_config.json: unknown key {k!r}")
@@ -54,6 +55,19 @@ CHUNK = CFG["judge"]["episodes_per_call"]
 WORK_GAP_S = 60 * CFG["timing"]["idle_gap_minutes"]
 HOURS_PER_WORKDAY = CFG["timing"]["hours_per_workday"]
 PRICES = [tuple(x) for x in CFG["prices_usd_per_mtok"]]
+SPEED_MULT = CFG.get("speed_price_multipliers") or {}
+
+
+def speed_multiplier(m, speed):
+    """What a reply at this speed costs as a multiple of the standard price (2026-12-13). speed is the reply's
+    usage.speed: Claude Code's own field ("fast" = fast mode), and for Codex the thread's service tier as
+    codex_adapter.py writes it ("fast" = Fast mode, "ultrafast"). study_config.json holds, per speed, a default and
+    the models that differ (first name found in the model name wins). Any other speed, or none, is the standard price.
+    Codex records the tier that was asked for, not the one served, so a request that was downgraded is over-priced."""
+    table = SPEED_MULT.get(speed) if isinstance(speed, str) else None
+    if not table:
+        return 1
+    return next((v for k, v in table.items() if k != "default" and k in m), table.get("default", 1))
 
 
 def P(s):
@@ -353,8 +367,9 @@ def price(model, u):
             rmult = rest[0] if rest else 0.1
             if len(rest) > 1 and fresh + w5m + w1h + read > rest[1][0]:
                 pin, pout = rest[1][1], rest[1][2]
-            return (pin * (fresh + 1.25 * w5m + 2 * w1h + rmult * read)
-                    + pout * (u.get("output_tokens", 0) or 0)) / 1e6
+            # a fast-mode reply costs a multiple of all of these, cache prices included (speed_multiplier)
+            return speed_multiplier(m, u.get("speed")) * (pin * (fresh + 1.25 * w5m + 2 * w1h + rmult * read)
+                                                          + pout * (u.get("output_tokens", 0) or 0)) / 1e6
     return None
 
 

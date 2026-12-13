@@ -144,7 +144,7 @@ def ONE_OF(names):   # a fixed list, plus "other" for anything not on it
 
 # What the coding agent records about a reply or a session, as fixed lists: a value not listed is shared as "other".
 EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}   # ultra: Codex (2026-11-27)
-SPEEDS = {"none", "standard", "fast"}
+SPEEDS = {"none", "standard", "fast", "ultrafast"}   # ultrafast: Codex (2026-12-13)
 STOPS = {"none", "end_turn", "tool_use", "max_tokens", "stop_sequence", "pause_turn", "refusal",
          "model_context_window_exceeded"}
 TIMINGS = {"turn_duration", "gap_rule"}

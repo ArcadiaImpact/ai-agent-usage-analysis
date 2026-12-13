@@ -32,10 +32,11 @@ What maps to what (Codex record -> Claude Code record the kit already understand
                                             part is also kept on its own (output_tokens_details.thinking_tokens).
   turn_context effort                    -> effort on that usage record (the reasoning effort the turn ran at)
   thread_settings_applied service_tier   -> usage.speed on the usage records after it, in Claude Code's words: default ->
-                                            standard, fast or priority -> fast, any other tier as Codex names it (shared
-                                            as "other"). Logs without the event (older clients) give no speed ("none").
-                                            Only "default" was seen in real logs (2026-12-13): the fast names are from
-                                            Codex's settings, not from a log.
+                                            standard, priority (Fast mode; Codex stores "fast" as "priority") -> fast,
+                                            ultrafast as it is, any other tier as Codex names it (shared as "other").
+                                            Logs without the event give no speed ("none"). It is the tier asked for,
+                                            not the one served. Values from Codex's source (config_types.rs,
+                                            2026-12-13); only "default" was seen in real logs.
   task_complete / turn_aborted           -> system turn_duration (durationMs); an abort also writes the
                                             '[Request interrupted by user]' marker the kit counts as an interrupt
   session_meta source.subagent           -> a subagent transcript of its root thread
