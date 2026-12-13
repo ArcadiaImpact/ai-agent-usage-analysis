@@ -59,7 +59,7 @@ def main(raw):
             deny("slack-reader gate: a helper without a name")
         sys.exit(0)
     if not is_slack_reader(agent_type):
-        if not d.get("agent_id") and tool == "Bash" and "slack-brief" in str((d.get("tool_input") or {}).get("command", "")):
+        if not d.get("agent_id") and tool in ("Bash", "PowerShell") and "slack-brief" in str((d.get("tool_input") or {}).get("command", "")):
             try:   # proof for slack-brief that this gate is running
                 with open(STAMP, "w") as fh:
                     fh.write(str(time.time()))
