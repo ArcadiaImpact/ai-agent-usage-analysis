@@ -68,7 +68,7 @@ def main(raw):
         sys.exit(0)   # not the helper: no opinion
     if allowed(tool):
         sys.exit(0)   # no opinion: the participant's own permission settings still apply
-    deny(f"slack-reader may only use ToolSearch, slack_search_public_and_private and slack_read_thread; {tool} is blocked.")
+    deny(f"slack-reader may only search Slack, read Slack threads, load those tools and hand back its reply; {tool} is blocked.")
 
 
 if __name__ == "__main__":
