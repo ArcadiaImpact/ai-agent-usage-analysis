@@ -144,15 +144,33 @@ def keep_current(path, step, is_current, key="key"):
 
 
 # Secrets are replaced before any text goes to a judge (patterns from analysis/maintainer/make_judged_export.py).
-SECRET_PATTERNS = re.compile("|".join([
+# Best effort: known key and token formats, credentials inside URLs, and values written next to a secret-looking name.
+# A secret in another form (a bare password in a sentence, `--password VALUE`) is not caught.
+SECRET_PATTERNS = re.compile(r"\b(?:" + "|".join([   # one \b for all the prefixes: a prefix inside a word is not a key
     r"sk-ant-[A-Za-z0-9_\-]{20,}", r"sk-(?:proj-|svcacct-)?[A-Za-z0-9_\-]{20,}", r"hf_[A-Za-z0-9]{20,}",
     r"gh[pousr]_[A-Za-z0-9]{20,}", r"github_pat_[A-Za-z0-9_]{20,}", r"(?:AKIA|ASIA)[0-9A-Z]{16}", r"AIza[0-9A-Za-z_\-]{30,}",
-    r"xox[abprs]-[A-Za-z0-9\-]{10,}", r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"]))
+    r"xox[abprs]-[A-Za-z0-9\-]{10,}",
+    r"(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}",                        # Stripe
+    r"lin_(?:api|oauth)_[A-Za-z0-9]{20,}", r"ops_[A-Za-z0-9+/=_\-]{40,}",    # Linear, 1Password
+    r"eyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]*"         # JWT
+]) + ")|" + "|".join([
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----",
+    r"https://hooks\.slack\.com/[A-Za-z0-9/_\-]+",                         # Slack webhook
+    r"(?<=://)[^\s/:@\"']+:[^\s/@\"']+(?=@)",                              # scheme://user:password@host
+    r"(?i:(?<=bearer ))[A-Za-z0-9._~+/=\-]{20,}"]))                        # Authorization: Bearer ...
+# name = value, name: value, "name": "value" where the name says it is a secret: the name is kept, the value replaced.
+# A bare lower-case `token` is not such a name (max_tokens=, eos_token= fill ML logs); access_token and MY_TOKEN are.
+# Left alone, because real logs are full of them: a value that is a $VARIABLE, a path, a placeholder in <> or {}, an
+# ALL_CAPS name (api_key_env: OPENAI_API_KEY), or a quoted string with a space in it (a shell command, a sentence).
+SECRET_ASSIGN = re.compile(
+    r"""((?i:(?:passw(?:or)?d|pwd|secret|api[_\-]?key|access[_\-]?key|private[_\-]?key|(?:auth|access|api|bearer|refresh|session|bot)[_\-]?token)[\w\-]{0,40})"""
+    r"""|TOKEN)(["']?\s*[=:]\s*)(?![A-Z0-9_]+=?(?:[\s"']|$))(?:"(?![$<{\[|])[^"\s]{8,}"|'(?![$<{\[|])[^'\s]{8,}'|(?![$<{\[|/.\\\-])[^\s"'`,;()\[\]{}<>]{8,}(?![\w.(\[]))""")
 
 
 def scrub(text):
-    """Replace anything that looks like an API key, token or private key with [REDACTED_KEY]."""
-    return SECRET_PATTERNS.sub("[REDACTED_KEY]", text)
+    """Replace common API key and token formats, credentials in URLs, and values written next to a secret-looking name
+    (password, secret, api_key, ...) with [REDACTED_KEY]. Best effort, not a guarantee."""
+    return SECRET_ASSIGN.sub(r"\1\2[REDACTED_KEY]", SECRET_PATTERNS.sub("[REDACTED_KEY]", text))
 
 
 # ---------------------------------------------------------------- how many judge calls run at once

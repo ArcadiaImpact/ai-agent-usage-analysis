@@ -76,6 +76,24 @@ def search_hits(text, claude=None):
     return out
 
 
+NEXT_PAGE = re.compile(r"cursor:\s*`?([^\s`]+)")
+
+
+def next_cursor(obj):
+    """The cursor for the next page of a Slack result, or None when the result is the last page. The connector says it
+    in words, in "pagination_info": "There are more messages in this thread. To view the next page, use cursor: `...`"
+    against "There are no more messages in this thread." (a search: "End of results - No more pages available.");
+    seen on the real connector on 2026-12-13. A raw Slack API answer has response_metadata.next_cursor instead."""
+    if not isinstance(obj, dict):
+        return None
+    m = NEXT_PAGE.search(obj["pagination_info"]) if isinstance(obj.get("pagination_info"), str) else None
+    if m:
+        return m.group(1)
+    meta = obj.get("response_metadata")
+    c = obj.get("next_cursor") or (meta.get("next_cursor") if isinstance(meta, dict) else None)
+    return c if isinstance(c, str) and c else None
+
+
 def result_text(content):
     if isinstance(content, str):
         return content
@@ -175,6 +193,7 @@ def collect(transcript, out, me, claude=None, days=30, other_people=False, scrub
     is no limit on how many (a limit of 40 was tried and dropped on 2026-11-27)."""
     threads, stats, raw = collections.defaultdict(dict), collections.Counter(), []
     found_by_search, read = set(), set()
+    whole, searches, searches_ended = set(), 0, 0   # paging: threads whose last page was read; searches, and those paged to the end
     sources = [(transcript, "main")] + [(p, "helper") for p in helper_records(transcript)]
     for inp, text, source in [(i, t, src) for path, src in sources for i, t in slack_results(path)]:
         stats["slack_results"] += 1
@@ -184,8 +203,12 @@ def collect(transcript, out, me, claude=None, days=30, other_people=False, scrub
         root = inp.get("message_ts") or inp.get("thread_ts")
         if root and channel:
             read.add((channel, root))
+            if not next_cursor(obj):         # the last page of this thread; an earlier page names a cursor for the next
+                whole.add((channel, root))
         elif isinstance(obj, dict) and isinstance(obj.get("results"), str):
             found_by_search |= search_hits(obj["results"], claude)
+            searches += 1
+            searches_ended += not next_cursor(obj)
         if isinstance(obj, dict) and isinstance(obj.get("messages"), str) and root:
             found = [(channel, m) for m in thread_text_messages(obj["messages"], root)]
         else:
@@ -233,7 +256,8 @@ def collect(transcript, out, me, claude=None, days=30, other_people=False, scrub
         name = f"{channel}-{root.replace('.', '_')}.json"
         with open(os.path.join(out, "threads", name), "w") as fh:
             json.dump(dict(channel=channel, thread_ts=root, started_by_me=True, messages=kept), fh, indent=1)
-        index.append(dict(file=name, channel=channel, thread_ts=root, messages=len(kept), mine=sum(m["user"] == me for m in kept),
+        index.append(dict(file=name, channel=channel, thread_ts=root, messages=len(kept), read_whole=(channel, root) in whole or (channel, root) not in read,
+                          mine=sum(m["user"] == me for m in kept),
                           bot=sum(m["bot"] for m in kept), others=sum(m["user"] != me and not m["bot"] for m in kept)))
     if raw and not other_people:             # raw text cannot be redacted: count it, do not copy it
         stats["unparsed_not_copied"] = stats.pop("unparsed")
@@ -244,8 +268,16 @@ def collect(transcript, out, me, claude=None, days=30, other_people=False, scrub
             open(os.path.join(out, "raw", f"{i}.txt"), "w").write(scrub(text))
     if found_by_search:   # what the search returned against what was read: a thread the reader missed shows here
         stats["threads_found_by_search"] = len(found_by_search)
-        stats["threads_read"] = len(found_by_search & read)
-        stats["threads_not_read"] = len(found_by_search - read)
+        # a thread counts as read only when its last page was: one read in part is "not read", so the skill reads it again
+        part = found_by_search & read - whole
+        stats["threads_read"] = len(found_by_search & read) - len(part)
+        stats["threads_not_read"] = len(found_by_search - read) + len(part)
+        if part:
+            stats["threads_read_in_part"] = len(part)
+    if read - whole - found_by_search:       # read in part, and not among the search's threads (no search in the record)
+        stats["threads_read_in_part"] = stats.get("threads_read_in_part", 0) + len(read - whole - found_by_search)
+    if searches and not searches_ended:      # no search reached its last page: the list of threads may be short
+        stats["search_not_paged_to_end"] = 1
     summary = dict(threads=len(index), channels=len({t["channel"] for t in index}), messages=sum(t["messages"] for t in index),
                    from_others=sum(t["others"] for t in index), other_people_text_included=bool(other_people),
                    window_days=days, window_until=until and time.strftime("%Y-%m-%d", time.gmtime(until)),
