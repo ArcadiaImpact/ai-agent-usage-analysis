@@ -1192,6 +1192,9 @@ def slack_collect(args):
     """Copy the Slack threads this session read (through the Slack connector) out of its own transcript into slack/."""
     import slack_collect as sc
     getattr(args, "until", None) and until_date(args.until, "slack-collect")   # a bad date: refused before anything is written
+    for flag, v in (("--me", args.me), ("--claude", args.claude)):   # the ids come from a helper that read Slack text
+        if v and not re.fullmatch(r"[UWB][A-Z0-9]{2,20}", v):
+            raise SystemExit(f"slack-collect: {flag} must be a Slack user id such as U012ABCDEF")
     out = out_dir(new=True)   # the first step that writes: `estimate` keeps this folder (slack_this_session)
     cc, pl = load_kit(out)
     t = args.transcript or sc.transcript_path()
