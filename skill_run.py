@@ -1159,6 +1159,8 @@ nothing and adding no other filter, and page through every page of results:
      filters: "from:<@USER-ID> after:{after}{before}"      (USER-ID is the user's own id from step 1)
      channel_types: "public_channel,private_channel"
      sort: "timestamp"     limit: 20     include_context: false     response_format: "detailed"
+   Each result ends by saying whether there are more pages. While it gives a cursor for the next page, make the same \
+search again with that cursor, until it says there are no more pages.
    The Claude app's user id is in the mention itself in the search results, in the form <@U...|Claude>.
 3. From the search results, list the threads those messages belong to: a thread is a channel id and the timestamp of \
 its first message (for a reply, the thread_ts in its link). Take each thread once.
@@ -1167,6 +1169,9 @@ each thread once. Do not read any thread the search did not return. Read every o
 there are.
    In every thread read, set response_format to "detailed", as in the search. The "concise" format leaves out \
 who wrote each message and when, and a thread read that way cannot be used.
+   A long thread comes in pages. Each result ends by saying whether there are more messages. While it gives a cursor \
+for the next page, read the same thread again with that cursor and the same settings, until it says there are no more \
+messages. A thread is read only when its last page is.
 5. Do not quote, summarise, describe or comment on any message, in your reply or anywhere else. Do not write files.
 
 Reply with exactly these five lines and nothing else:
@@ -1174,7 +1179,7 @@ user id: <the user's Slack user id>
 claude id: <the Claude app's Slack user id, or unknown>
 search hits: <number of messages the search returned>
 threads read: <number>
-threads not read: <number of those threads you did not read; 0 when you read them all>"""
+threads not read: <number of those threads you did not read to their last page; 0 when you read them all>"""
 
 
 GATE_STAMP = os.path.join(tempfile.gettempdir(), "agent-logs-analysis-slack-gate.stamp")   # the same path in hooks/slack_reader_gate.py
@@ -1241,6 +1246,11 @@ def slack_collect(args):
     if c.get("threads_found_by_search"):
         print(f"slack-collect: the search found {c['threads_found_by_search']} thread(s); {c['threads_read']} read, {c['threads_not_read']} not read"
               + (": run the Slack step once more to read them" if c["threads_not_read"] else ""))
+    if c.get("threads_read_in_part"):
+        print(f"slack-collect: {c['threads_read_in_part']} thread(s) were read only in part (not to their last page)"
+              + (", counted above as not read" if c.get("threads_found_by_search") else "") + ": run the Slack step once more to read them whole")
+    if c.get("search_not_paged_to_end"):
+        print("slack-collect: the search was not paged to its end, so there may be more threads: run the Slack step once more")
     if c.get("unparsed_not_copied"):
         print(f"slack-collect: {c['unparsed_not_copied']} of {c['slack_results']} Slack result(s) could not be read as messages and were left out")
     if c.get("unparsed"):
@@ -1274,8 +1284,8 @@ def slack_section(out):
                   "place and time in the thread, but its text is replaced with a redaction note and its author with a placeholder.", ""]
     left = s["counts"].get("threads_not_read", 0)
     if left:
-        lines += [f"{n_of(left, 'more thread')} that the Slack search found {'was' if left == 1 else 'were'} not read, so "
-                  f"{'it is' if left == 1 else 'they are'} not collected.", ""]
+        lines += [f"{n_of(left, 'more thread')} that the Slack search found {'was' if left == 1 else 'were'} not read to the end, so "
+                  f"{'it is' if left == 1 else 'they are'} missing or incomplete.", ""]
     if s["counts"].get("unparsed_not_copied"):
         lines += [f"{n_of(s['counts']['unparsed_not_copied'], 'Slack result')} could not be split into messages and so could not be redacted; left out.", ""]
     if s["counts"].get("unparsed"):
