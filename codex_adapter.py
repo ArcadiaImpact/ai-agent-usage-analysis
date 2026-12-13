@@ -31,6 +31,11 @@ What maps to what (Codex record -> Claude Code record the kit already understand
                                             output_tokens includes reasoning tokens, as Claude Code's does; the reasoning
                                             part is also kept on its own (output_tokens_details.thinking_tokens).
   turn_context effort                    -> effort on that usage record (the reasoning effort the turn ran at)
+  thread_settings_applied service_tier   -> usage.speed on the usage records after it, in Claude Code's words: default ->
+                                            standard, fast or priority -> fast, any other tier as Codex names it (shared
+                                            as "other"). Logs without the event (older clients) give no speed ("none").
+                                            Only "default" was seen in real logs (2026-12-13): the fast names are from
+                                            Codex's settings, not from a log.
   task_complete / turn_aborted           -> system turn_duration (durationMs); an abort also writes the
                                             '[Request interrupted by user]' marker the kit counts as an interrupt
   session_meta source.subagent           -> a subagent transcript of its root thread
@@ -50,6 +55,7 @@ a script. CCUSAGE_LEGACY_EPISODES=1 restores the defaults above for exec runs.
 """
 import argparse, collections, glob, hashlib, io, json, os, re, subprocess, sys
 
+SPEED_OF_TIER = {"default": "standard", "fast": "fast", "priority": "fast"}   # Codex service tier -> usage.speed (2026-12-13)
 TOOL_NAME = {"exec": "Bash", "exec_command": "Bash", "wait": "Bash", "sleep": "Bash", "write_stdin": "Bash", "apply_patch": "Edit",
              "request_user_input": "AskUserQuestion", "request_user_input_async": "AskUserQuestion",
              "spawn_agent": "Agent", "update_plan": "TodoWrite"}
@@ -240,6 +246,7 @@ def convert_thread(path, sid, human_prompts=True):
     old_style = any(o.get("type") == "event_msg" and (o.get("payload") or {}).get("type") == "user_message" for o in recs)
     has_usage_rec = any(o.get("type") == "token_usage_record" for o in recs)
     out, model, cwd, version, n, last_total, effort = [], None, "", None, 0, None, None
+    speed = None   # the thread's service tier, as a usage.speed value (SPEED_OF_TIER)
     tid = None
     meta = next(((o.get("payload") or {}) for o in recs if o.get("type") == "session_meta"), {})
     start = fork_start(recs, meta)          # forks: the parent's copied records are skipped (2026-11-26)
@@ -262,7 +269,7 @@ def convert_thread(path, sid, human_prompts=True):
         pt = p.get("type")
         if not o.get("timestamp"):
             continue
-        if i < start and t not in ("session_meta", "turn_context"):
+        if i < start and t not in ("session_meta", "turn_context") and pt != "thread_settings_applied":
             continue
         if t == "response_item" and pt == "agent_message":
             kind, task, sender, payload = agent_message(p)
@@ -287,6 +294,9 @@ def convert_thread(path, sid, human_prompts=True):
             tid, cwd, version = tid or p.get("id"), p.get("cwd") or cwd, p.get("cli_version") or version
         elif t == "turn_context":
             model, cwd, effort = p.get("model") or model, p.get("cwd") or cwd, p.get("effort") or effort
+        elif t == "event_msg" and pt == "thread_settings_applied":
+            tier = (p.get("thread_settings") or {}).get("service_tier")
+            speed = SPEED_OF_TIER.get(tier, tier) if isinstance(tier, str) else speed
         elif t == "response_item" and pt == "message":
             if p.get("role") == "assistant":
                 emit(o, "assistant", message=dict(role="assistant", model=model, content=[{"type": "text", "text": text_of(p.get("content"))}]))
@@ -330,6 +340,8 @@ def convert_thread(path, sid, human_prompts=True):
                          cache_creation_input_tokens=u.get("cache_write_input_tokens", 0) or 0, output_tokens=u.get("output_tokens", 0) or 0)
             if u.get("reasoning_output_tokens"):         # a part of output_tokens, not on top of it (2026-11-27)
                 usage["output_tokens_details"] = dict(thinking_tokens=u["reasoning_output_tokens"])
+            if speed:
+                usage["speed"] = speed
             emit(o, "assistant", message=dict(role="assistant", id=mid or f"codex-usage-{tid}-{n}", model=model, content=[], usage=usage),
                  **({"effort": effort} if isinstance(effort, str) else {}))
         elif t == "event_msg" and pt == "patch_apply_end" and isinstance(p.get("changes"), dict) and p.get("success", True):
