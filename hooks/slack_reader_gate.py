@@ -2,7 +2,7 @@
 """The gate on the slack-reader helper (agents/slack-reader.md). Claude Code runs this before every tool call
 (hooks/hooks.json), with the call as JSON on stdin. Standard library only.
 
-When the caller is the slack-reader helper, every tool call is refused except ToolSearch and the two Slack tools that
+When the caller is the slack-reader helper, every tool call is refused except ToolSearch, the call that hands back its reply, and the two Slack tools that
 only read (search, read a thread), whatever the Slack connector's server is called: in the Claude desktop app it has a
 random name, so the helper's own tool list cannot name it. The helper reads messages other people wrote, and this is
 what stops a message from making it run a command, write a file or send anything. Any other caller (the main
@@ -30,8 +30,12 @@ def is_slack_reader(agent_type):
     return a == AGENT or a.endswith(":" + AGENT)
 
 
+ALLOWED_BUILT_IN = ("ToolSearch",        # loads the Slack tools when they are listed as deferred
+                    "SubagentHandback")  # how a helper hands its reply to the main conversation in the desktop app
+
+
 def allowed(tool):
-    return tool == "ToolSearch" or (tool.startswith("mcp__") and tool.endswith(ALLOWED_SUFFIXES))
+    return tool in ALLOWED_BUILT_IN or (tool.startswith("mcp__") and tool.endswith(ALLOWED_SUFFIXES))
 
 
 def deny(reason):
