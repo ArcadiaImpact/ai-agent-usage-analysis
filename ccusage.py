@@ -158,10 +158,27 @@ def clip(s, head, tail=0):
     return s[:head] + " …[clipped]… " + (s[-tail:] if tail else "")
 
 
+# the note an editor extension puts in front of a message: the file open or the text selected when it was sent
+IDE_NOTE = re.compile(r"\s*<(ide_opened_file|ide_selection)>.*?</\1>", re.S)
+
+
+def own_words(txt):
+    """txt without the editor notes at its start (2026-12-14). The VS Code extension puts <ide_opened_file> or
+    <ide_selection> in front of what the person typed, in the same message; the message then started with "<" and
+    was not counted as theirs (about 4% of one researcher's typed messages)."""
+    while True:
+        m = IDE_NOTE.match(txt)
+        if not m:
+            return txt
+        txt = txt[m.end():]
+
+
 def is_human(rec, txt):
-    """A prompt the person typed (not a tool result, compaction summary, slash command, notification)."""
+    """A prompt the person typed (not a tool result, compaction summary, slash command, notification). Editor notes in
+    front of it are skipped (own_words); a message that is only an editor note is not one."""
     if rec.get("type") != "user" or rec.get("isMeta") or rec.get("isCompactSummary"):
         return False
+    txt = own_words(txt)
     o = rec.get("origin")
     if isinstance(o, dict):
         return o.get("kind") == "human" and bool(txt.strip()) and not txt.lstrip().startswith("<")
@@ -961,6 +978,27 @@ def sender_rules():
     return _RULES[0]
 
 
+PASTED = re.compile(r"<pasted_content\b[^>]*>(.*?)</pasted_content\b[^>]*>", re.S)
+
+
+def unwrap_pasted(rec):
+    """rec with the tags the Claude desktop app puts around pasted text removed, keeping the text (2026-12-14). A message
+    that began with a paste started with <pasted_content ...>, and a message from the person that starts with "<" is not
+    counted as theirs (is_human): one participant's 70 pasted decisions counted for nothing. Applied after with_queued,
+    so messages sent while the agent was working are covered too. Other records unchanged."""
+    if rec.get("type") != "user":
+        return rec
+    c = (rec.get("message") or {}).get("content")
+    if "<pasted_content" not in text_of(c):
+        return rec
+    if isinstance(c, str):
+        new = PASTED.sub(r"\1", c)
+    else:
+        new = [dict(b, text=PASTED.sub(r"\1", b["text"])) if isinstance(b, dict) and b.get("type") == "text"
+               and isinstance(b.get("text"), str) else b for b in c]
+    return dict(rec, message=dict(rec["message"], content=new))
+
+
 def read_transcript(path):
     """A transcript's records, with queued messages added (with_queued); the legacy rule leaves them out, as the team
     snapshot did. The participant's sender rules (sender_rules.py, 2026-12-04) are applied first, to main transcripts
@@ -974,7 +1012,7 @@ def read_transcript(path):
         if tool:
             import sender_rules as sr
             recs = sr.apply(recs, rules, tool)
-    return recs if LEGACY else with_queued(recs)
+    return [unwrap_pasted(r) for r in (recs if LEGACY else with_queued(recs))]
 
 
 RELABELLED = collections.Counter()   # label -> messages in the window that a sender rule relabelled (extract resets it)
