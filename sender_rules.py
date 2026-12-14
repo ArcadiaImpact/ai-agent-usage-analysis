@@ -228,8 +228,12 @@ def lead(txt):
 
 
 def signature(r, v, tool="claude_code"):
+    """The group a message falls in. An editor note in front of the person's words (ccusage.own_words) does not decide
+    the group: the words after it do, as for the analysis (2026-12-14)."""
+    import ccusage as cc
     form, kind, to, meta, txt = v
-    return (tool, form, kind or "-", to or "-", "not typed" if meta else "typed", lead(txt) or "(plain text)")
+    rest = cc.own_words(txt)
+    return (tool, form, kind or "-", to or "-", "not typed" if meta else "typed", lead(rest if rest.strip() else txt) or "(plain text)")
 
 
 def counted_as(cc, r):
@@ -238,6 +242,7 @@ def counted_as(cc, r):
         r = next((x for x in cc.with_queued([r]) if x.get("type") == "user"), None)
         if r is None:
             return "starts no turn"
+    r = cc.unwrap_pasted(r)   # as the analysis reads it (ccusage.read_transcript)
     who = cc.turn_initiator(r, text_of((r.get("message") or {}).get("content")))
     return f"starts a turn: {who}" if who else "starts no turn"
 
@@ -334,6 +339,54 @@ def show_counter(c):
     return ", ".join(f"{k}: {v}" for k, v in sorted(c.items(), key=lambda kv: -kv[1])) or "none"
 
 
+# how the study counts a message, in the words the participant is shown (2026-12-14: a participant could not follow
+# "G4", "starts no turn" or "turnOrigin")
+PLAIN_COUNT = {"person": "counts as yours", "agent": "counts as another agent's", "script": "counts as a script's",
+               "schedule": "counts as a script's (a schedule)"}
+
+
+def plain_count(k):
+    who = k.split(": ", 1)[1] if k.startswith("starts a turn: ") else None
+    return PLAIN_COUNT.get(who, f"counts as {who}'s") if who else "not counted as anyone's message"
+
+
+def show_plain(c):
+    t = collections.Counter()
+    for k, v in c.items():
+        t[plain_count(k)] += v
+    return ", ".join(f"{k}: {v}" for k, v in sorted(t.items(), key=lambda kv: -kv[1])) or "none"
+
+
+def describe(sig):
+    """A group of messages in plain words, for the participant: what the log says about where they came from."""
+    tool, form, kind, to, typed, ld = sig
+    tag = ld.split(" ")[0] if ld != "(plain text)" else ""
+    src = ld.split("=", 1)[1] if "=" in ld else ""
+    if kind == "human" and to in ("human", "-") and typed == "typed" and ld == "(plain text)":
+        what = "messages you typed"
+    elif tag == "pasted_content":
+        what = "text you pasted"
+    elif kind == "channel":
+        what = "messages delivered through a channel" + (f" called {src}" if src else "") + " (a message board, chat bridge or similar)"
+    elif kind == "peer" or to == "peer":
+        what = "messages from another agent session"
+    elif kind == "sdk" or to in ("sdk", "script"):
+        what = "prompts sent by a program or script (the Agent SDK or claude -p)"
+    elif to == "scheduled":
+        what = "prompts started by a schedule"
+    elif to == "host_synthetic":
+        what = "messages the coding tool added itself"
+    elif kind == "human" or typed == "typed":
+        what = "messages marked as typed" + ("" if kind == "human" else ", with no record of where they came from")
+    else:
+        what = "messages marked as not typed, with no record of where they came from"
+    if tag and tag != "pasted_content":
+        what += f", starting with a <{tag}> tag"
+    if form == "queued":
+        what += ", sent while the agent was working"
+    return what + (" (Codex)" if tool == "codex" else "")
+
+
 def probe(args):
     rules = load(args.rules) if args.rules else None
     groups, nfiles = scan(args.days, rules)
@@ -344,16 +397,15 @@ def probe(args):
     for gid, s in ordered(groups):
         g = groups[s]
         tool, form, kind, to, typed, ld = s
-        print(f"{gid}  {g['n']} message(s) in {len(g['sessions'])} session(s)  "
-              f"[{'Codex' if tool == 'codex' else 'Claude Code'}; "
-              f"{'sent while the agent was working' if form == 'queued' else 'ordinary message'}; origin {kind}; "
-              f"turnOrigin {to}; marked {typed}; starts with {ld}]"
-              + ("  <- plainly typed by the person" if plain_typed(s) else ""))
-        print(f"      now: {show_counter(g['before'])}")
+        print(f"{gid}  {describe(s)}: {g['n']} message(s) in {len(g['sessions'])} session(s)")
+        print(f"      now: {show_plain(g['before'])}")
         if rules:
             names = {i: (rules[i].get("name") or f"rule {i + 1}") for i in range(len(rules))}
-            print(f"      with the rules: {show_counter(g['after'])}  (matched: "
+            print(f"      with the rules: {show_plain(g['after'])}  (matched: "
                   + show_counter(collections.Counter({names.get(k, 'no rule'): v for k, v in g['rule'].items()})) + ")")
+        print(f"      for rules (not for the participant): [{'Codex' if tool == 'codex' else 'Claude Code'}; "
+              f"form {form}; origin_kind {kind}; turn_origin {to}; is_meta {'true' if typed == 'not typed' else 'false'}; "
+              f"starts with {ld}]")
     notices = [s for s in groups if tool_notice(s)]
     if notices:
         n = sum(groups[s]["n"] for s in notices)
@@ -361,9 +413,9 @@ def probe(args):
         print(f"also: {n} notice(s) the coding tool added itself in {len(notices)} group(s) (task notifications, reminders, "
               "editor context, command output): not messages from anyone"
               + (f"; WARNING the rules match {changed} of them" if changed else ""))
-    print(f"probe: now, in all: {show_counter(totals(groups, 'before'))}")
+    print(f"probe: now, in all: {show_plain(totals(groups, 'before'))}")
     if rules:
-        print(f"probe: with the rules, in all: {show_counter(totals(groups, 'after'))}")
+        print(f"probe: with the rules, in all: {show_plain(totals(groups, 'after'))}")
 
 
 def examples(args):
