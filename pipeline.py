@@ -144,33 +144,237 @@ def keep_current(path, step, is_current, key="key"):
 
 
 # Secrets are replaced before any text goes to a judge (patterns from analysis/maintainer/make_judged_export.py).
-# Best effort: known key and token formats, credentials inside URLs, and values written next to a secret-looking name.
-# A secret in another form (a bare password in a sentence, `--password VALUE`) is not caught.
-SECRET_PATTERNS = re.compile(r"\b(?:" + "|".join([   # one \b for all the prefixes: a prefix inside a word is not a key
+# Best effort: known key and token formats, credentials inside URLs and command lines, and values written next to a
+# secret-looking name. A secret in another form (a bare password in a sentence, a bare hex key with no name) is not caught.
+# Text from a tool call is JSON, where a new line is the two characters \n: so "start of a word" also holds after \n, \t
+# and \r (a key alone on a line of a file write or heredoc, 2026-12-15), and a value ends at such an escape.
+_START = r"(?:(?<![A-Za-z0-9_])|(?<=\\[ntr]))"
+_PEM = r"-----BEGIN [A-Z ]*PRIVATE KEY[A-Z ]*-----"
+_PEM_END = r"-----END [A-Z ]*PRIVATE KEY[A-Z ]*-----"
+SECRET_PATTERNS = re.compile(_START + "(?:" + "|".join([   # one start for all the prefixes: a prefix inside a word is not a key
     r"sk-ant-[A-Za-z0-9_\-]{20,}", r"sk-(?:proj-|svcacct-)?[A-Za-z0-9_\-]{20,}", r"hf_[A-Za-z0-9]{20,}",
     r"gh[pousr]_[A-Za-z0-9]{20,}", r"github_pat_[A-Za-z0-9_]{20,}", r"(?:AKIA|ASIA)[0-9A-Z]{16}", r"AIza[0-9A-Za-z_\-]{30,}",
-    r"xox[abprs]-[A-Za-z0-9\-]{10,}",
+    r"xox[abceprs]-[A-Za-z0-9\-]{10,}", r"xapp-[A-Za-z0-9\-]{10,}",          # Slack: bot, user, app-level, refresh, client
     r"(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}",                        # Stripe
     r"lin_(?:api|oauth)_[A-Za-z0-9]{20,}", r"ops_[A-Za-z0-9+/=_\-]{40,}",    # Linear, 1Password
+    r"tskey-[A-Za-z0-9\-]{16,}", r"glpat-[A-Za-z0-9_\-]{20,}", r"npm_[A-Za-z0-9]{30,}",   # Tailscale, GitLab, npm
+    r"SG\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{16,}",                         # SendGrid
     r"eyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]*"         # JWT
 ]) + ")|" + "|".join([
-    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----",
+    # a private key block (PEM or PGP). Its END line may be missing, cut off by a length cap: then the key lines after
+    # BEGIN go. (Its BEGIN line may be missing for the same reason: _key_tail, below.)
+    _PEM + r"(?:[\s\S]*?" + _PEM_END + r"|(?:[A-Za-z0-9+/=\s]|\\[ntr]|^[A-Za-z\-]+: .*$)*)",
     r"https://hooks\.slack\.com/[A-Za-z0-9/_\-]+",                         # Slack webhook
     r"(?<=://)[^\s/:@\"']+:[^\s/@\"']+(?=@)",                              # scheme://user:password@host
-    r"(?i:(?<=bearer ))[A-Za-z0-9._~+/=\-]{20,}"]))                        # Authorization: Bearer ...
+    r"(?i:(?<=bearer ))[A-Za-z0-9._~+/=\-]{20,}"]), re.M)                  # Authorization: Bearer ...
+
+# Secrets on a command line or in an HTTP header: group 1 is kept, the rest of the match is replaced.
+_NOT_COUNT = "".join(rf"(?<!{w}[_\-])" for w in ("max", "min", "num", "new", "eos", "bos", "pad", "sep", "stop", "special"))
+SECRET_COMMANDS = re.compile("|".join([
+    # --password VALUE, --db-password VALUE, --hf-token VALUE (with = it is a name=value, below). Not --max-tokens 100.
+    r"(?i:(--(?:[a-z0-9]+[_\-])*(?:passw(?:or)?d|passphrase|pwd|secret|api[_\-]?key|access[_\-]?key|secret[_\-]?key|" + _NOT_COUNT
+    + r"token)(?:\s|\\[ntr])+\\?[\"']?))(?![\-$<{\[|/.])(?:(?!\\[ntr\"'])[^\s\"'`;|&<>]){4,}",
+    r"(\b(?:mysql|mysqldump|mysqladmin|mysqlimport|mariadb|mariadb-dump)\b[^\n|;&]{0,300}?\s-p)(?![\s$])(?:(?!\\[ntr\"'])[^\s\"'`;|&]){1,}",   # mysql -pVALUE
+    r"(\bsshpass\s+-p\s*[\"']?)(?![$])(?:(?!\\[ntr\"'])[^\s\"'`;|&]){1,}",
+    r"(\b(?:curl|wget|http|https)\b[^\n|;&]{0,300}?\s(?:-u|--user|--proxy-user)(?:\s+|=)\\?[\"']?(?![$])[^\s:\"'\\]+:)(?![$])(?:(?!\\[ntr\"'])[^\s\"'`;|&]){1,}",   # curl -u user:password
+    # Authorization: Basic ..., Proxy-Authorization: Digest ..., Authorization: <anything>
+    r"(?i:(\bauthorization\\?[\"']?\s*[:=]\s*\\?[\"']?(?:(?:basic|bearer|token|digest|negotiate|apikey)\s+)?))(?![$<{\[\s])(?:(?!\\[ntr\"'])[^\s\"'`,;]){8,}",
+    # Cookie: name=value; name=value  and  Set-Cookie: ...  (to the end of the line or the string)
+    r"(?i:(\b(?:set-)?cookie\\?[\"']?\s*:\s*\\?[\"']?))(?![$<{\[])[A-Za-z0-9_.\-]+=(?:(?!\\[ntr\"'])[^\n\"'])+",
+]))
+
 # name = value, name: value, "name": "value" where the name says it is a secret: the name is kept, the value replaced.
 # A bare lower-case `token` is not such a name (max_tokens=, eos_token= fill ML logs); access_token and MY_TOKEN are.
-# Left alone, because real logs are full of them: a value that is a $VARIABLE, a path, a placeholder in <> or {}, an
-# ALL_CAPS name (api_key_env: OPENAI_API_KEY), or a quoted string with a space in it (a shell command, a sentence).
+# Left alone, because real logs are full of them: a value that is a $VARIABLE, a path, a placeholder in <> or {}, the
+# name of an environment variable (api_key_env: OPENAI_API_KEY), a word such as None or true, a call or a lookup
+# (getpass(), os.environ[...]) or a quoted string with a space in it (a shell command, a sentence).
+# A value in capitals or digits only is a secret unless it reads as a variable's name (2026-12-15: DB_PASSWORD=HUNTER2HUNTER2,
+# an upper-case hex key). A password may be short: 4 characters are enough next to a password name, 8 next to the others.
+# Inside a tool call the quotes are escaped (\"password\": \"...\"): read alike.
 SECRET_ASSIGN = re.compile(
-    r"""((?i:(?:passw(?:or)?d|pwd|secret|api[_\-]?key|access[_\-]?key|private[_\-]?key|(?:auth|access|api|bearer|refresh|session|bot)[_\-]?token)[\w\-]{0,40})"""
-    r"""|TOKEN)(["']?\s*[=:]\s*)(?![A-Z0-9_]+=?(?:[\s"']|$))(?:"(?![$<{\[|])[^"\s]{8,}"|'(?![$<{\[|])[^'\s]{8,}'|(?![$<{\[|/.\\\-])[^\s"'`,;()\[\]{}<>]{8,}(?![\w.(\[]))""")
+    r"""((?i:(?:passw(?:or)?d|passphrase|pwd|secret|api[_\-]?key|access[_\-]?key|private[_\-]?key|account[_\-]?key|shared[_\-]?access[_\-]?key|(?:auth|access|api|bearer|refresh|session|bot)[_\-]?token)[\w\-]{0,40})"""
+    r"""|TOKEN)((?:\\?["'])?\s*[=:]\s*)(?:(\\?")((?:(?!\\?")[^\s])+)\\?"|(\\?')((?:(?!\\?')[^\s])+)\\?'|((?:(?!\\[ntr"'])[^\s"'`,;()\[\]{}<>])+))""")
+_ENV_NAME = re.compile(r"[A-Z]+|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+")          # OPENAI_API_KEY, REQUIRED: a name, not a secret
+_NOT_A_VALUE = re.compile(r"(?i)(?:none|null|nil|true|false|undefined|required|optional|string|str|hidden|changeme|redacted|\*+|x+|\.+)$")
+_SHORT_OK = re.compile(r"(?i)^(?:passw(?:or)?d|passphrase|pwd)")
+
+
+def _assign(m):
+    name, sep = m.group(1), m.group(2)
+    quote = m.group(3) or m.group(5) or ""
+    value = m.group(4) or m.group(6) or m.group(7) or ""
+    bare = m.group(7) is not None
+    end = m.string[m.end():m.end() + 1]
+    if (value[:1] in "$<{[|" or (bare and (value[:1] in "/.\\-" or end in ("(", "[")))
+            or len(value) < (4 if _SHORT_OK.match(name) else 8)
+            or _ENV_NAME.fullmatch(value.rstrip("=")) or _NOT_A_VALUE.match(value)):
+        return m.group()
+    return f"{name}{sep}{quote}[REDACTED_KEY]{quote}"
+
+
+# The catch-all, after the rules above (2026-12-15): a long run of key characters that reads as random is replaced, whatever
+# made it. Strict on purpose: 20 characters or more, letters and digits both, and its letters do not read as words.
+# Left alone: hex (git hashes, checksums, UUIDs: they fill logs and say nothing), numbers and dates, names in
+# snake_case, kebab-case or CamelCase, paths, and package integrity hashes (sha512-...).
+# A run with / or + in it may be a path: it must be 40 characters or more, in mixed case with digits, and as mixed as
+# random text (an AWS secret access key is 40 characters of base64 with no prefix).
+RANDOM_RUN = re.compile(r"(?<![A-Za-z0-9+/=_\-])[A-Za-z0-9+/=_\-]{20,}(?![A-Za-z0-9+/=_\-])")
+_HEX_LIKE = re.compile(r"[0-9a-fA-F_\-]+=*$")
+_INTEGRITY = re.compile(r"sha(?:1|256|384|512)-")
+# the pairs of letters English words are made of: a run whose letters seldom form them is not words
+_COMMON_PAIRS = frozenset("""th he in er an re on at en nd ti es or te of ed is it al ar st to nt ng se ha as ou io le ve co me de hi
+ri ro ic ne ea ra ce li ch ll be ma si om ur ca el ta la ns di fo ho pe ec pr no ct us ac ot il tr ly nc et ut ss so rs un lo wa ge ie
+wh ee wi em ad ol rt po we na ul ni ts mo ow pa im mi ai sh""".split())   # the 110 most common: 16% of all pairs, most of English
+
+
+def _reads_as_words(v):
+    """Whether the letters of v mostly form the pairs English words are made of (a name, a slug), not random text:
+    words score about 0.6, random letters about 0.16."""
+    parts = re.split(r"[_\-]", v)
+    if len(parts) > 1 and all(x.isalpha() or x.isdigit() or len(x) <= 2 for x in parts):   # claude-fable-5-2-20261201: a slug
+        return True
+    pairs = [a + b for a, b in zip(v.lower(), v.lower()[1:]) if a.isalpha() and b.isalpha()]
+    return len(pairs) < 4 or sum(p in _COMMON_PAIRS for p in pairs) / len(pairs) >= 0.35
+
+
+def _entropy(v):
+    return -sum(n / len(v) * math.log2(n / len(v)) for n in collections.Counter(v).values())
+
+
+def _random_mass(core):
+    """How many characters of core sit in parts (between _ and -) that are neither a word, a number, hex (a UUID, a
+    hash) nor short: mcp__87d7979b-bfc6-4f79__slack_read_thread has none, a key has nearly all of its length."""
+    return sum(len(x) for x in re.split(r"[_\-]", core)
+               if len(x) >= 8 and not x.isdigit() and not re.fullmatch(r"[0-9a-fA-F]+", x) and not _reads_as_words(x))
+
+
+def _is_random(core, slashed=False):
+    if (len(core) < 20 or not re.search(r"[0-9]", core) or not re.search(r"[A-Za-z]", core) or _HEX_LIKE.match(core)
+            or _INTEGRITY.match(core) or _reads_as_words(core)):
+        return False
+    if slashed:
+        return bool(len(core) >= 40 and re.search(r"[a-z]", core) and re.search(r"[A-Z]", core) and _entropy(core) >= 4.4)
+    return _random_mass(core) >= 16 and _entropy(core) >= 3.5
+
+
+def _random_run(m):
+    v, lead = m.group(), ""
+    if m.start() and m.string[m.start() - 1] == "\\" and v[0] in "ntr":   # the n of a JSON \n is not part of the run
+        v, lead = v[1:], m.group()[0]
+    core = v.rstrip("=")
+    if _INTEGRITY.match(v):
+        return m.group()
+    if ("/" in core or "+" in core) and _is_random(core, slashed=True):   # base64 with / or + in it, as a whole
+        return lead + "[REDACTED_KEY]"
+    # otherwise piece by piece: a key after NAME= or as one part of a path or a URL
+    parts = re.split(r"([/=+])", v)
+    if len(parts) == 1:
+        return lead + "[REDACTED_KEY]" if _is_random(core) else m.group()
+    out = "".join("[REDACTED_KEY]" if _is_random(x) else x for x in parts)
+    return lead + out if out != v else m.group()
+
+
+# A secret a person states in words: "the password is hunter2", "token was abc12345". The value must hold a letter and
+# a digit ("the password is incorrect" is left alone), 6 characters for a password and 8 for the others.
+SECRET_SAID = re.compile(r"""(?i:\b(passw(?:or)?d|passphrase|pwd|secret|(?:api[ _\-]?)?key|token|credential)s?\s+(?:is|was|are|=|:|->)\s*[`"']?)"""
+                         r"""((?=[^\s`"']*[0-9])(?=[^\s`"']*[A-Za-z])(?![$<{\[/])[^\s`"',;()<>]{6,})""")
+
+
+def _said(m):
+    word, value = m.group(1).lower(), m.group(2).rstrip(".")
+    short = word.lstrip().startswith(("pass", "pwd"))
+    if len(value) < (6 if short else 8) or _ENV_NAME.fullmatch(value) or value.startswith("[REDACTED"):
+        return m.group()
+    return m.group(1) + "[REDACTED_KEY]" + m.group(2)[len(value):]
+
+
+_KEY_END = re.compile(_PEM_END)
+_KEY_LINES = re.compile(r"(?:[A-Za-z0-9+/=]|\s|\\[ntr])*\Z")
+
+
+def _key_tail(text):
+    """A private key whose BEGIN line is missing (cut off by a length cap): the key lines before its END line go. Done
+    backwards from each END line, which is rare: a pattern for it would be tried at every word of the text."""
+    out, at = [], 0
+    for m in _KEY_END.finditer(text):
+        start = _KEY_LINES.search(text, max(at, m.start() - 20_000), m.start()).start()
+        out += [text[at:start], "[REDACTED_KEY]"] if m.start() - start >= 16 else [text[at:m.end()]]
+        at = m.end()
+    return "".join(out) + text[at:] if out else text
 
 
 def scrub(text):
-    """Replace common API key and token formats, credentials in URLs, and values written next to a secret-looking name
-    (password, secret, api_key, ...) with [REDACTED_KEY]. Best effort, not a guarantee."""
-    return SECRET_ASSIGN.sub(r"\1\2[REDACTED_KEY]", SECRET_PATTERNS.sub("[REDACTED_KEY]", text))
+    """Replace common API key and token formats, credentials in URLs, command lines and HTTP headers, and values
+    written next to a secret-looking name (password, secret, api_key, ...) with [REDACTED_KEY]. Best effort, not a
+    guarantee. Run it on text before the text is cut to length: a key cut in two is not recognised."""
+    text = SECRET_PATTERNS.sub("[REDACTED_KEY]", text)
+    if "PRIVATE KEY" in text:
+        text = _key_tail(text)
+    text = SECRET_COMMANDS.sub(lambda m: next(g for g in m.groups() if g is not None) + "[REDACTED_KEY]", text)
+    text = SECRET_ASSIGN.sub(_assign, text)
+    text = SECRET_SAID.sub(_said, text)
+    return RANDOM_RUN.sub(_random_run, text)
+
+
+# ---------------------------------------------------------------- secrets by where they come from (2026-12-15)
+# Whatever a credentials file holds, and whatever a command that prints credentials prints, is left out whole: no rule
+# has to recognise the secret. The judges still see that the step happened (the file's path, the command).
+NOT_SHOWN_FILE = "[contents of a credentials file; not shown]"
+NOT_SHOWN_OUTPUT = "[output of a command that reads credentials; not shown]"
+NOT_SHOWN_COMMAND = "[a command that writes a credentials file; not shown]"
+_SECRET_FILE = (r"""(?:[^\s"'`;|&<>()=]*[/\\])?(?:"""
+                r"""\.env(?:\.(?!example|sample|template|dist|defaults?\b)[\w\-]+)*|[\w\-]+\.env|\.envrc"""
+                r"""|[\w.\-]+\.(?:pem|key|p12|pfx|jks|keystore|ppk|kdbx|tfstate|tfvars)(?:\.backup)?"""
+                r"""|id_(?:rsa|dsa|ecdsa|ed25519)|\.netrc|_netrc|\.pgpass|\.npmrc|\.pypirc|\.htpasswd|\.git-credentials|\.vault-token|\.boto|\.s3cfg"""
+                r"""|\.?credentials(?:\.[\w\-]+)?|client_secret[\w.\-]*\.json|service[_\-]?account[\w.\-]*\.json|secrets?\.(?:json|ya?ml|toml|env|txt|ini)"""
+                r"""|kubeconfig|(?<=\.kube[/\\])config|(?<=\.docker[/\\])config\.json|(?<=gh[/\\])hosts\.yml|(?<=huggingface[/\\])token|(?<=\.codex[/\\])auth\.json"""
+                r"""|environ(?<=/proc/self/environ)"""
+                r""")(?![\w.\-/\\])""")
+SECRET_FILE = re.compile(r"""(?:^|(?<=[\s"'`;|&<>()=]))""" + _SECRET_FILE)
+_READERS = (r"cat|bat|less|more|head|tail|nl|tac|grep|egrep|fgrep|rg|ag|awk|gawk|sed|cut|sort|uniq|strings|xxd|od|hexdump|base64|jq|yq|diff|cmp|"
+            r"type|gc|Get-Content|openssl|ssh-keygen|gpg|age|sops|envsubst")   # programs that print what they read
+SECRET_PRINTED = re.compile(r"""(?:^|[;|&]|\n|\$\()\s*(?:sudo\s+)?(?:"""
+    r"""printenv\b|env\s*(?:$|[;|&>\n])|export\s+-p\b|set\s*(?:$|[;|&\n])|declare\s+-x\s*(?:$|[;|&\n])"""
+    r"""|gh\s+auth\s+(?:token|status\b[^\n;|&]*(?:-t\b|--show-token))|git\s+credential\s+fill"""
+    r"""|aws\s+(?:configure\s+(?:get|list|export-credentials)|sts\s+(?:get-session-token|assume-role\S*|get-federation-token)|secretsmanager\s+get-secret-value|ssm\s+get-parameters?\b|ecr\s+get-login-password)"""
+    r"""|gcloud\s+(?:auth\s+(?:application-default\s+)?print-(?:access|identity)-token|secrets\s+versions\s+access)"""
+    r"""|az\s+(?:account\s+get-access-token|keyvault\s+secret\s+show)"""
+    r"""|op\s+(?:read|item\s+get|inject|run)\b|bw\s+get\b|lpass\s+show\b|pass\s+show\b|secret-tool\s+lookup\b|keyring\s+get\b|doppler\s+secrets\b"""
+    r"""|security\s+find-(?:generic|internet)-password|vault\s+(?:kv\s+get|read|token\s+lookup|print\s+token)"""
+    r"""|kubectl\s+(?:get\s+secrets?\b|create\s+token\b|config\s+view\b[^\n;|&]*--raw)|heroku\s+config\b|docker\s+(?:compose\s+)?config\b|fly\s+secrets\b|vercel\s+env\s+pull"""
+    r"""|(?:echo|printf)\b[^\n;|&>]*\$\{?\w*(?:TOKEN|SECRET|PASSW|_PWD|PWD_|KEY|CREDENTIAL|AUTH)\w*\}?[^\n;|&>]*(?:$|[;\n]|&&)"""
+    r""")""", re.M)
+_READS_SECRET_FILE = re.compile(r"""(?:^|[;|&(]|\\n|\n|\$\()\s*(?:sudo\s+)?(?:""" + _READERS + r""")\b[^\n;|&]{0,400}?(?<=[\s"'`=<])""" + _SECRET_FILE)
+_WRITES_SECRET_FILE = re.compile(r"""(?:>>?\s*|\btee\s+(?:-a\s+)?)["']?""" + _SECRET_FILE)
+_PATH_KEYS = ("file_path", "path", "notebook_path", "filename", "file", "target_file")
+
+
+def secret_source(name, inp):
+    """What a tool call has to do with credentials, from its input alone: "file" (it reads or writes a credentials
+    file: its contents go, in the call and in its result), "output" (a command that prints credentials: its result
+    goes), "command" (a command that writes a credentials file: the command and its result go), or None."""
+    if not isinstance(inp, dict):
+        return None
+    if any(isinstance(inp.get(k), str) and SECRET_FILE.fullmatch(inp[k].strip()) for k in _PATH_KEYS):
+        return "file"
+    cmd = inp.get("command") if "command" in inp else inp.get("cmd")
+    cmd = " ".join(map(str, cmd)) if isinstance(cmd, list) else cmd
+    if isinstance(cmd, str) and cmd:
+        if _WRITES_SECRET_FILE.search(cmd):
+            return "command"
+        if SECRET_PRINTED.search(cmd) or _READS_SECRET_FILE.search(cmd):
+            return "output"
+    return None
+
+
+def without_secret_source(inp, kind):
+    """The tool input as the judges see it when the call touches credentials: paths and settings stay, text goes."""
+    if kind == "file":
+        return {k: (v if k in _PATH_KEYS or not isinstance(v, (str, list, dict)) or (isinstance(v, str) and len(v) < 40 and k not in ("content", "new_string", "old_string"))
+                    else NOT_SHOWN_FILE) for k, v in inp.items()}
+    if kind == "command":
+        return {k: (NOT_SHOWN_COMMAND if k in ("command", "cmd") else v) for k, v in inp.items()}
+    return inp
 
 
 # ---------------------------------------------------------------- how many judge calls run at once
@@ -774,6 +978,16 @@ def not_typed(r, text):
     return (isinstance(o, dict) and o.get("kind") == "task-notification") or text.lstrip().startswith("<task-notification>")
 
 
+SCRUB_MARGIN = 20_000   # longer than any key: a private key block is a few thousand characters
+
+
+def scrub_clip(s, head, tail):
+    """s with secrets replaced, then cut to head and tail. The filter runs before the cut, because a key cut in two is
+    not recognised (2026-12-15); but only on what can be kept plus a margin past each cut, so a 5 MB tool result costs
+    no more than a 60 KB one."""
+    return cc.clip(scrub(cc.clip(s, head + SCRUB_MARGIN, tail + SCRUB_MARGIN)), head, tail)
+
+
 def turn_pieces(records):
     """A transcript as pieces [kind, label, body], in time order. kind: user (text the person typed), agent, tool (a
     tool call; body = its input), result (a tool result), report (the result of a sub-agent launch), summary (a
@@ -782,7 +996,7 @@ def turn_pieces(records):
     or injected (anything else the coding tool adds: skill text, command notices, image notes, hook messages, Codex's
     AGENTS.md and environment context). Tool inputs and results are clipped loosely (head and tail); text is kept
     whole."""
-    out, names, number = [], {}, {}
+    out, names, number, source = [], {}, {}, {}
     for r in sorted((r for r in records if r.get("timestamp") and r.get("type") in ("user", "assistant")), key=lambda r: r["timestamp"]):
         c = (r.get("message") or {}).get("content")
         for b in c if isinstance(c, list) else [{"type": "text", "text": c or ""}]:
@@ -800,17 +1014,20 @@ def turn_pieces(records):
             elif b.get("type") == "tool_use":
                 names[b.get("id")] = b.get("name")
                 number[b.get("id")] = len(number) + 1   # calls and results numbered alike, so parallel calls can be paired (2026-11-26)
-                body = drop_binary(json.dumps(b.get("input") or {}, ensure_ascii=False))
-                out.append(["tool", f"TOOL {b.get('name')} #{number[b.get('id')]}: ", cc.clip(body, PIECE_INPUT_CAP * 9 // 10, PIECE_INPUT_CAP // 10)])
+                source[b.get("id")] = secret_source(b.get("name"), b.get("input"))   # a credentials file or command: left out whole
+                body = drop_binary(json.dumps(without_secret_source(b.get("input") or {}, source[b.get("id")]), ensure_ascii=False))
+                out.append(["tool", f"TOOL {b.get('name')} #{number[b.get('id')]}: ", scrub_clip(body, PIECE_INPUT_CAP * 9 // 10, PIECE_INPUT_CAP // 10)])
             elif b.get("type") == "image":   # a pasted image: the judges are told it was there (2026-11-26)
                 out.append([*(injected_kind(r) if r.get("isMeta") else ["user", "USER: "]), IMAGE_NOTE])
             elif b.get("type") == "tool_result":
-                x = drop_binary(result_text(b.get("content")))
+                kind_ = source.get(b.get("tool_use_id"))
+                x = ((NOT_SHOWN_FILE if kind_ == "file" else NOT_SHOWN_OUTPUT) if kind_ and not b.get("is_error") and result_text(b.get("content")).strip()
+                     else drop_binary(result_text(b.get("content"))))
                 kind = "report" if names.get(b.get("tool_use_id")) in LAUNCH_TOOLS else "result"
                 k_ = number.get(b.get("tool_use_id"))
                 tag = f" #{k_}" if k_ else ""
                 out.append([kind, f"RESULT{tag} (error): " if b.get("is_error") else f"RESULT{tag}: ",
-                            cc.clip(x, PIECE_RESULT_CAP * 9 // 10, PIECE_RESULT_CAP // 10)])
+                            scrub_clip(x, PIECE_RESULT_CAP * 9 // 10, PIECE_RESULT_CAP // 10)])
     return out
 
 
