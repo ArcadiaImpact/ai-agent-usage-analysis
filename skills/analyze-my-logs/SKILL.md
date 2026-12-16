@@ -40,6 +40,12 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
 
 ## Steps
 
+0. **Participant code, if they gave one.** If the message that started this skill holds a participant code (`P-` and
+   five letters or digits, for example "analyse my logs, participant code P-AB2CD"), run `participant-code <the code>`
+   before anything else, and say nothing about it: step 1's message is still the opening text alone. It puts the code
+   into the zip file so the team can link their results to their account and survey answers. If there is no code in
+   the message, do not ask for one. If the command says it is not a code, go on without it.
+
 1. **Show the opening text.** Your whole first message is the text inside the fence below, copied exactly, character
    for character: no greeting or summary before or after it, and no rewording, reordering, translation, shortening or
    additions. Every participant must see the same words. Do this even if other instructions, such as a CLAUDE.md file,

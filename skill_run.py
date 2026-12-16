@@ -32,7 +32,8 @@ of this runs.
 Results go to ~/ai-log-research/analysis-<date>/ (AI_LOG_RESEARCH_HOME moves the base), never into the code folder.
 That folder holds two things (2026-11-27): the zip to upload, and all_outputs/ with everything else.
 
-  share-<run id>.zip    the one file to upload: the files of share/ and nothing else
+  share-<run id>.zip    the one file to upload: the files of share/ and nothing else (share-<participant code>-<run id>.zip
+                        when the participant gave their code)
   all_outputs/          everything the skill wrote; stays on the machine ("the results folder" below, what `where` prints)
     work/               everything pipeline.py writes: titles, rationales, transcript text. PRIVATE, never shared
     report.html         the participant's own report: one interactive page of headline numbers, charts and a table
@@ -79,6 +80,9 @@ AGENT_NAME = "Codex" if CODEX else "Claude Code"
 BASE = os.environ.get("AI_LOG_RESEARCH_HOME") or os.path.expanduser("~/ai-log-research-codex" if CODEX else "~/ai-log-research")
 KEY_FILE = os.environ.get("AI_LOG_RESEARCH_KEY_FILE") or os.path.expanduser("~/.config/ai-log-research/judge-key")
 IDS_FILE = os.environ.get("AI_LOG_RESEARCH_IDS_FILE") or os.path.expanduser("~/.config/ai-log-research/share-ids.json")
+# The participant's code from their study page (P- and five characters), when they gave it: see participant_code.
+PARTICIPANT_FILE = os.path.join(os.path.dirname(IDS_FILE), "participant-code.json")
+PARTICIPANT_CODE = r"P-[2-9A-HJKMNP-Z]{5}"   # the study site's codes (its new_code: no 0, 1, I, L or O)
 RULES_PATH = os.path.join(BASE, "setup", "sender-rules.json")   # check-my-setup's sender rules (sender_rules.py); stays local
 SETUP_HINT_SHARE = 0.5      # estimate suggests check-my-setup when at least this share of turns no person started ...
 SETUP_HINT_MIN_TURNS = 20   # ... out of at least this many turns in the coding-agent logs
@@ -858,7 +862,7 @@ NOT_SHARED = ["task titles and the judges' written reasons", "your prompts and t
               "the names of tools from your own or your organisation's connectors (counted together as 'mcp_other')",
               "file names, file paths and project or folder names (only counts, and common file extensions)",
               "Claude Code session ids, your username and machine name"]
-IDENT = {"kit_version", "study_id", "judge_model", "judge_effort", "config_sha256", "run_id", "machine_id", "source"}
+IDENT = {"kit_version", "study_id", "judge_model", "judge_effort", "config_sha256", "run_id", "machine_id", "source", "participant_code"}
 
 
 def artefact_kinds(xs, allowed):
@@ -958,6 +962,33 @@ def machine_ids():
     return ids
 
 
+def participant_code():
+    """The participant's code from their study page, if they gave it when they started the skill (2026-12-16), else
+    None. It goes into summary_share.json and the zip's name, so the team can match a zip that reaches them by another
+    route than the person's own upload (an organisation that collects its people's zips) to the person's account and
+    survey answers. Kept next to the machine's ids, so a later export from this machine carries it too."""
+    try:
+        with open(PARTICIPANT_FILE) as fh:
+            code = json.load(fh).get("participant_code")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return code if isinstance(code, str) and re.fullmatch(PARTICIPANT_CODE, code) else None
+
+
+def participant_code_save(args):
+    """`participant-code P-XXXXX`: keep the code the participant's study page gave them. A text that is not a code is
+    not saved and does not stop anything: the analysis runs the same without one."""
+    code = (args.code or "").strip().upper()
+    if not re.fullmatch(PARTICIPANT_CODE, code):
+        print("participant-code: that is not a participant code (P- and five characters), nothing was saved. The analysis runs the same without one.")
+        return
+    os.makedirs(os.path.dirname(PARTICIPANT_FILE), exist_ok=True)
+    fd = os.open(PARTICIPANT_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        json.dump(dict(participant_code=code), fh)
+    print(f"participant-code: saved {code}. It goes into the zip file, so the team can link your results to your account and survey answers.")
+
+
 def run_id(pl):
     """A random id for this results folder, kept in work/ so a second export of it gives the same files."""
     p = os.path.join(pl.W, "share_ids.json")
@@ -998,6 +1029,8 @@ def build_share(cc, pl, rows, out):
                    **split_totals(rows, tag=source_of(out) == "tag", left=left_out_rows(pl)),
                    judge_cost_usd=pl.analysis_cost()["usd"], analysis_cost=analysis_cost_shared(pl),
                    sender_rules=meta.get("sender_rules"), manifest=manifest)
+    if participant_code():
+        summary["participant_code"] = participant_code()
     bad += check_summary(summary) + share_bundle.problems(tables, manifest)
     if bad:
         raise SystemExit(f"privacy-check FAILED: {len(bad)} value(s) are not allowed in the share files, nothing was "
@@ -1015,14 +1048,18 @@ def build_share(cc, pl, rows, out):
                  f"{'tasks_share.csv':<28} one row per task\n"
                  + "".join(f"{name + '_share.jsonl':<28} {what}\n" for name, (what, _) in share_bundle.TABLES.items())
                  + f"{'summary_share.json':<28} totals (with how many tasks were left out, by reason), the study settings, a random id for this export (run_id), a random id\n"
-                 f"{'':<28} for this machine (machine_id: the same in every export made on it) and a manifest of this export\n\n"
+                 f"{'':<28} for this machine (machine_id: the same in every export made on it) and a manifest of this export"
+                 + (f".\n{'':<28} It also holds your participant code ({summary['participant_code']}), which you gave when you started the skill:\n"
+                    f"{'':<28} the team uses it to link these results to your account and survey answers\n\n" if summary.get("participant_code") else "\n\n") +
                  "Columns of tasks_share.csv:\n" + "".join(f"  {c}: {COLUMN_HELP[c]}\n" for c in SHARE_COLUMNS)
                  + "\n" + "\n".join(share_bundle.readme()) + "\n"
                  + "\nNot included anywhere in this folder:\n" + "".join(f"  - {x}\n" for x in NOT_SHARED)
                  + "\nSession and project ids are made with a random key that stays on your machine, in\n"
                  f"{home_relative(IDS_FILE)}\n"
                  "so a second analysis here gives the same ids and the team can count each session once. Nobody without\n"
-                 "that file can go back from an id to a session. Delete the file and the next analysis gets new ids.\n")
+                 "that file can go back from an id to a session. Delete the file and the next analysis gets new ids.\n"
+                 + (f"Your participant code is kept in {home_relative(PARTICIPANT_FILE)}: delete that file and later exports leave it out.\n"
+                    if summary.get("participant_code") else ""))
     with open(os.path.join(d, "README.txt"), "w") as fh:
         fh.write(scrub_home(readme))
     os.rename(tmp, final)
@@ -1432,14 +1469,14 @@ def to_html(md, title="Your coding-agent summary"):
             f"<title>{html.escape(title)}</title><style>{css}</style></head><body>\n" + "\n".join(body) + "\n</body></html>\n")
 
 
-def zip_share(out, run_id):
+def zip_share(out, run_id, code=None):
     """The one file to upload: the files of share/ (labels and numbers) and nothing else (2026-11-27; until then the
     local skill's zip also held the collected Slack threads as text and a MANIFEST.txt). Written next to all_outputs."""
     import zipfile
     top = zip_dir(out)
     for old in glob.glob(os.path.join(top, "share-*.zip")) + glob.glob(os.path.join(out, "share-*.zip")):
         os.remove(old)
-    d, path = os.path.join(out, "share"), os.path.join(top, f"share-{run_id}.zip")
+    d, path = os.path.join(out, "share"), os.path.join(top, f"share-{code + '-' if code else ''}{run_id}.zip")
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         for name in sorted(os.listdir(d)):
             z.write(os.path.join(d, name), os.path.join("share", name))
@@ -1540,7 +1577,7 @@ def report(args):
     print(f"report: report   {os.path.join(out, 'report.html')}")
     print(f"report: details  {os.path.join(out, DETAILS + '.html')}")
     print(f"report: share    {os.path.join(out, 'share')}")
-    print(f"report: zip      {zip_share(out, summary['run_id'])}")
+    print(f"report: zip      {zip_share(out, summary['run_id'], summary.get('participant_code'))}")
     ac = summary["analysis_cost"]
     models = ", ".join(f"{name} ${m['usd']:.2f}" for name, m in sorted(ac["by_model"].items(), key=lambda kv: -kv[1]["usd"]))
     print(f"report: cost     this analysis cost ${ac['usd']:.2f} in judge calls at API list prices ({ac['calls']:,} calls: {models}). "
@@ -1616,9 +1653,11 @@ def main(argv=None):
     for name, fn in (("key-command", key_command), ("key-save", key_save), ("key-check", key_check), ("key-delete", key_delete), ("estimate", estimate),
                      ("analyze", analyze), ("analyze-step", analyze_step), ("slack-brief", slack_brief), ("slack-collect", slack_collect), ("report", report),
                      ("progress", progress), ("where", where), ("setup-probe", setup_probe), ("setup-examples", setup_examples),
-                     ("setup-save", setup_save), ("setup-clear", setup_clear)):
+                     ("setup-save", setup_save), ("setup-clear", setup_clear), ("participant-code", participant_code_save)):
         p = sub.add_parser(name)
         p.set_defaults(fn=fn)
+        if name == "participant-code":
+            p.add_argument("code", help="the code from the participant's study page (P- and five characters)")
         if name in ("setup-probe", "setup-examples"):
             p.add_argument("--days", type=int, default=30, help="how many days back to look (default 30, the study window)")
         if name == "setup-probe":

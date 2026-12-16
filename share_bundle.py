@@ -575,7 +575,7 @@ def build(cc, pl, I, run_id, rows):
     for name in t:   # every row says which export it is from
         t[name] = [dict(run_id=run_id, **row) for row in t[name]]
     manifest = dict(
-        share_schema=8, tables={name: len(v) for name, v in t.items()},   # 8: refusals (2026-12-03)
+        share_schema=9, tables={name: len(v) for name, v in t.items()},   # 8: refusals (2026-12-03); 9: participant_code in the summary, when given (2026-12-16)
         utc_offset_minutes=-(time.altzone if time.localtime().tm_isdst > 0 else time.timezone) // 60,
         platform=closed(PLATFORMS)(sys.platform), python=".".join(map(str, sys.version_info[:3])), extracted_at=meta.get("extracted_at"),
         skill_commit=skill_commit(cc.HERE),
