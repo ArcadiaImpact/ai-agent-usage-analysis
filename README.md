@@ -41,6 +41,26 @@ share with us. Taking part is voluntary, and nothing reaches us unless you uploa
 5. **Decide whether to share.** The skill shows you where the zip file is and what is in it. Open it and look before
    sharing. To share, go back to this study's web interface to find the upload field, and upload only the zip there.
 
+6. **Optional: clean up.** After uploading (or deciding not to), say **"clean up my study files"**. The skill shows
+   you a list of the working copies it left in `~/ai-log-research` (the text of your sessions, your prompts, task
+   titles and the judges' answers) and deletes them only after your yes. Your report and the zip stay. Afterwards
+   Claude can no longer go through your results with you task by task, and analysing the same logs again would be a
+   full new run.
+7. **Uninstall the plugin** when you are done (the cleanup offers to do this for you). In Claude Code, run:
+
+   ```
+   /plugin uninstall agent-logs-analysis@arcadia-agent-logs
+   ```
+
+   If `/plugin` is not available (for example in the VS Code panel or the desktop app), run this in a terminal:
+
+   ```
+   claude plugin uninstall agent-logs-analysis@arcadia-agent-logs
+   ```
+
+   Until then the plugin's safety check runs before every tool call in Claude Code. Sessions that are already open
+   keep the plugin until you close them and start again.
+
 **Time:** a few minutes of your attention. The analysis runs on its own, from a few minutes to a few hours depending
 on how much you use coding agents. You don't need to watch it, but the machine must stay on and awake, with the
 Claude Code window open, until it finishes. While it runs, a page in your browser shows roughly how far it has got
@@ -63,6 +83,8 @@ Results go to `~/ai-log-research/analysis-<date>/`:
 - **`all_outputs/share-details.html`:** every file and field you would share, with its first rows exactly as they
   would be shared.
 - **`share-<id>.zip`:** the only file meant for upload, next to the `all_outputs` folder.
+- **`all_outputs/work/`:** working copies that never leave your machine: the text of your sessions, your prompts,
+  task titles and the judges' answers. The optional cleanup deletes this folder.
 
 ## Questions
 

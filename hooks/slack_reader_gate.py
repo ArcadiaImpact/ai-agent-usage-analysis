@@ -10,7 +10,11 @@ conversation, other helpers) is left alone.
 
 It also leaves a time stamp when the main conversation runs `slack-brief`, and `slack-brief` prints no brief without a
 fresh one (skill_run.gate_is_on): if this file cannot run (no python3 on the PATH, hooks switched off) Claude Code
-lets every call through without a word, and then the helper must not be started at all."""
+lets every call through without a word, and then the helper must not be started at all.
+
+hooks.json runs this file only if it is there (2026-12-21): after an uninstall, a session that loaded the plugin
+earlier still runs the hook, and python3 on a missing file exits 2, which Claude Code reads as "block this tool
+call". A missing file now lets the call through, as any other failure to start does."""
 import json
 import os
 import sys

@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/slack_reader_gate.py\"",
+            "command": "[ -f \"${CLAUDE_PLUGIN_ROOT}/hooks/slack_reader_gate.py\" ] || exit 0; python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/slack_reader_gate.py\"",
             "timeout": 10
           }
         ]

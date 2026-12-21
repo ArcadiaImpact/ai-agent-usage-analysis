@@ -61,7 +61,7 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
    **How it works:**
 
    - **Your logs stay on this machine.** Raw logs never reach the Arcadia Impact Alignment Team.
-   - **API cost.** To label your work, the text of your logs (and of your Slack threads, if included) is sent to the API of the company that issued your study API key: Anthropic's for an Anthropic key, OpenRouter's for an OpenRouter key (it passes the text on to Anthropic only; Anthropic may keep it for a limited time under its standard API terms), OpenAI's for an OpenAI key. Common API key and token formats, and values written next to names like `password` or `secret`, are replaced first. This is best-effort: a secret written in an unusual form can still be sent. Arcadia Impact covers the cost, so it costs you nothing.
+   - **API cost.** To label your work, the text of your logs (and of your Slack threads, if included) is sent to the API of the company that issued your study API key: Anthropic's for an Anthropic key, OpenRouter's for an OpenRouter key (it passes the text on to Anthropic only; Anthropic may keep it for a limited time under its standard API terms), OpenAI's for an OpenAI key. Common API key and token formats, and values written next to names like `password` or `secret`, are replaced first. This is best-effort: a password or other secret written in an unusual form can still be sent, and names, email addresses and other personal details are not removed. Arcadia Impact covers the cost, so it costs you nothing.
    - **Slack, if you agree.** The threads you started with @Claude in the last 30 days, in public and private channels, are analysed like your logs, and their results are marked as Slack threads. Messages other people wrote are redacted, and direct messages are never read. The messages stay on your machine. Reading in Slack messages has to use your currently active Claude plan, but analysing them uses your study API key.
 
    **Outputs:**
@@ -169,3 +169,15 @@ above this file. Run every command as `python3 "$KIT/skill_run.py" <step>`.
    One small file stays: `~/.config/ai-log-research/share-ids.json`, two random strings that the ids in the share
    files are made with, so that a second analysis on this machine gives the same ids. It is never shared; the
    person can delete it, and the next analysis then gets new ids.
+
+   Then tell them these two things, in plain words:
+   - **Working copies stay on this machine** in the `all_outputs/work` folder: the text of their sessions, their
+     prompts, task titles and the judges' answers. They are never shared. Once they have uploaded the zip (or decided
+     not to), they can delete them by saying **"clean up my study files"**; their report and the zip stay. Do not
+     delete anything yourself.
+   - **The plugin stays installed until they remove it.** When they are done with the study, including the optional
+     cleanup, they can remove it. Give them both ways, each in its own code block: typed into Claude Code,
+     `/plugin uninstall agent-logs-analysis@arcadia-agent-logs`; or in a terminal, where `/plugin` is not available
+     (for example the VS Code panel or the desktop app), `claude plugin uninstall agent-logs-analysis@arcadia-agent-logs`.
+     Sessions that are already open keep the plugin until they are closed and started again. The cleanup offers to
+     uninstall it for them.

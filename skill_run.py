@@ -17,6 +17,8 @@ is installed, on an API key we supply, with a summary for the participant and a 
                                      and the one file to upload: a zip of share/, nothing else
                                      (--open: also open report.html in the default browser)
   python3 skill_run.py key-delete    remove the saved key
+  python3 skill_run.py cleanup       list what the skills wrote here apart from the report and the zip; deletes nothing
+                                     (--confirm CODE: delete exactly the list that printed this code; cleanup.py)
   python3 skill_run.py where         print the results folder
 
 Slack threads with Claude collected by `slack-collect` (run before `estimate`) are read like any other log
@@ -1600,6 +1602,14 @@ def where(args):
     print(out_dir())
 
 
+def cleanup_files(args):
+    """Delete the working copies (transcript text, titles, judge answers), keeping the report and the zip: cleanup.py
+    holds every rule. Reads current.txt itself: out_dir() would make a new results folder when there is none."""
+    sys.path.insert(0, HERE)
+    import cleanup
+    raise SystemExit(cleanup.main(BASE, POINTER, confirm=args.confirm, discard=args.discard_unfinished))
+
+
 # --- check-my-setup (skills/check-my-setup/SKILL.md, 2026-12-04): sender rules for messages the logs mark the wrong way
 
 def setup_kit():
@@ -1652,7 +1662,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name, fn in (("key-command", key_command), ("key-save", key_save), ("key-check", key_check), ("key-delete", key_delete), ("estimate", estimate),
                      ("analyze", analyze), ("analyze-step", analyze_step), ("slack-brief", slack_brief), ("slack-collect", slack_collect), ("report", report),
-                     ("progress", progress), ("where", where), ("setup-probe", setup_probe), ("setup-examples", setup_examples),
+                     ("progress", progress), ("where", where), ("cleanup", cleanup_files), ("setup-probe", setup_probe), ("setup-examples", setup_examples),
                      ("setup-save", setup_save), ("setup-clear", setup_clear), ("participant-code", participant_code_save)):
         p = sub.add_parser(name)
         p.set_defaults(fn=fn)
@@ -1679,6 +1689,11 @@ def main(argv=None):
             p.add_argument("--claude", help="Claude's Slack user id in this workspace: keep only threads it is in")
             p.add_argument("--transcript", help="test only: read this transcript instead of the current session's")
             p.add_argument("--days", type=int, help="test only: the same number of days as `estimate --days`")
+        if name == "cleanup":
+            p.add_argument("--confirm", metavar="CODE", help="delete the list that `cleanup` printed with this code, and "
+                           "only if the folders still give the same list")
+            p.add_argument("--discard-unfinished", action="store_true", help="also list a run whose analysis, report or "
+                           "zip is not finished: deleting it discards the analysis so far")
         if name == "key-save":
             p.add_argument("--pasted", action="store_true", help="for the agent only, when the participant pasted the key "
                            "into the chat: read it from standard input")
