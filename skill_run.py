@@ -194,10 +194,11 @@ def load_kit(out, codex=True, tag=False):
         os.environ["CCUSAGE_SLACK_DIR"] = os.path.join(out, "slack")
     else:
         os.environ.pop("CCUSAGE_SLACK_DIR", None)
-    codex_dir = os.path.join(os.path.expanduser(os.environ.get("CODEX_HOME") or "~/.codex"), "sessions")
-    if codex and not os.environ.get("CCUSAGE_CODEX_DIR") and os.path.isdir(codex_dir):
-        os.environ["CCUSAGE_CODEX_DIR"] = codex_dir
     sys.path.insert(0, HERE)
+    if codex and not os.environ.get("CCUSAGE_CODEX_DIR"):
+        import codex_adapter
+        if codex_adapter.log_dirs():
+            os.environ["CCUSAGE_CODEX_DIR"] = codex_adapter.log_dirs()
     import ccusage
     import pipeline
     return ccusage, pipeline
@@ -408,10 +409,13 @@ def estimate(args):
     mins = [max(MIN_FLOOR, round(r * mb * par * time_f)) for r in MIN_PER_MCHAR]
     meta = json.load(open(os.path.join(pl.W, "meta.json")))
     n_slack = len({s for s in sessions if share_bundle.source_of(s) == "claude_tag"}) if not tag else 0
+    codex = {s for s in sessions if share_bundle.source_of(s) == "codex"}
+    import codex_adapter
     # the hint to run check-my-setup: turns in main sessions of the coding-agent logs that no person started (2026-12-04)
     main_eps = [e for e in eps if share_bundle.source_of(e["session"]) != "claude_tag"]
     not_typed = sum(e.get("initiator", "person") != "person" for e in main_eps)
     est = dict(source=args.source, test_days=args.days or None, pinned_until=args.until, window=[meta["since"], meta["until"]], sessions=len(sessions), turns=len(eps), text_mchars=round(mb, 2),
+               codex_sessions=len(codex), codex_archived=len(codex & codex_adapter.archived_sessions()),
                slack_threads=n_slack, sender_rules=meta.get("sender_rules"),
                not_typed_share=round(not_typed / len(main_eps), 3) if len(main_eps) >= SETUP_HINT_MIN_TURNS else None,
                subagent_log_mb=round(sub_mb, 1), usd=round(usd, 2), usd_low=round(usd * 0.5, 2), usd_high=round(usd * 1.6, 2),
@@ -514,6 +518,10 @@ def estimate_message(est, last_day, slack_none=False, low_memory=False, tag=Fals
     money = lambda x: f"${x:.0f}" if x >= 1 else "less than $1"   # noqa: E731
     lines.append(f"Your logs: {n_of(est['sessions'], 'session')}, {size}, "
                  f"from {est['window'][0]} to {last_day}.")
+    if est.get("codex_sessions"):   # archived chats are named: Codex keeps them in a folder of their own (2026-12-23)
+        n, k = est["codex_sessions"], est.get("codex_archived")
+        lines.append(("1 of these is a Codex session" if n == 1 else f"{n} of these are Codex sessions")
+                     + (f", including {n_of(k, 'archived chat')}" if k and n > 1 else ", an archived chat" if k else "") + ".")
     if est.get("slack_threads"):
         n = est["slack_threads"]
         lines.append("1 of these is a Slack thread with Claude. It is analysed like your logs and marked as a Slack thread in the share files."
@@ -1704,7 +1712,7 @@ def main(argv=None):
                            "print the message for the participant")
         if name == "estimate":
             p.add_argument("--resume", action="store_true", help="keep the current results folder instead of starting a new one")
-            p.add_argument("--no-codex", action="store_true", help="leave out Codex logs (~/.codex/sessions)")
+            p.add_argument("--no-codex", action="store_true", help="leave out Codex logs (~/.codex/sessions and archived_sessions)")
             p.add_argument("--days", type=int, help="test only: analyse this many days instead of the study window")
             p.add_argument("--until", metavar="YYYY-MM-DD", help="for reruns: end the window at 00:00 UTC on this day (its "
                            "last day is the day before, as window.until in study_config.json) and ignore records written "

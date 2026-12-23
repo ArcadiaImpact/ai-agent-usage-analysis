@@ -4,7 +4,8 @@
   python3 codex_adapter.py <codex_dir> <out_projects_dir> [--exec skip|session] [--guardian skip|subagent]
   python3 codex_adapter.py --census <codex_dir>          # counts only, writes nothing
 
-<codex_dir> is a Codex sessions tree (~/.codex/sessions, or <participant>/codex in the team mirror): any depth of
+<codex_dir> is a Codex sessions tree (~/.codex/sessions, or <participant>/codex in the team mirror), or several joined
+with ':' (log_dirs: ~/.codex/sessions and ~/.codex/archived_sessions): any depth of
 folders holding rollout-*.jsonl or rollout-*.jsonl.zst (compressed), one file per thread. <out_projects_dir> gets the layout Claude Code uses:
 
   <out>/codex-<cwd slug>/x<hash>-<thread id>.jsonl                      one interactive Codex thread = one session
@@ -402,9 +403,31 @@ def slug(cwd):
     return "codex-" + (re.sub(r"[^A-Za-z0-9]+", "-", cwd).strip("-") or "unknown")
 
 
+def log_dirs():
+    """This machine's Codex log folders, as one <codex_dir> value ("" without any): sessions, and archived_sessions, where
+    Codex moves a chat when it is archived (until 2026-12-23 only sessions was read, so archived chats were missed)."""
+    home = os.path.abspath(os.path.expanduser(os.environ.get("CODEX_HOME") or "~/.codex"))
+    return os.pathsep.join(d for d in (os.path.join(home, n) for n in ("sessions", "archived_sessions")) if os.path.isdir(d))
+
+
+def is_archived(path):
+    return "archived_sessions" in path.split(os.sep)
+
+
+def archived_sessions():
+    """The session ids (session_id) of the archived chats among the threads scanned in this process."""
+    return {session_id(t) for t, p in PATH_OF.items() if is_archived(p)}
+
+
+def split_dirs(codex_dir):
+    """The folders of a <codex_dir> value: one folder, or several joined with os.pathsep."""
+    return [codex_dir] if os.path.isdir(codex_dir) else [d for d in codex_dir.split(os.pathsep) if d]
+
+
 def scan(codex_dir):
-    files = sorted(glob.glob(os.path.join(codex_dir, "**", "*.jsonl"), recursive=True)
-                   + glob.glob(os.path.join(codex_dir, "**", "*.jsonl.zst"), recursive=True))
+    files = [f for d in split_dirs(codex_dir)   # in the order given: a chat in both folders is read from sessions
+             for f in sorted(glob.glob(os.path.join(d, "**", "*.jsonl"), recursive=True)
+                             + glob.glob(os.path.join(d, "**", "*.jsonl.zst"), recursive=True))]
     by_id = {}
     for m in (meta_of(f) for f in files):   # sorted: x.jsonl before x.jsonl.zst, so a thread caught mid-compression counts once
         if m and m["id"] and m["id"] not in by_id:
@@ -426,6 +449,7 @@ def convert(codex_dir, out, exec_mode="skip", guardian="skip"):
     by_id = {m["id"]: m for m in metas}
     stats = collections.Counter()
     stats["compressed_read"] = sum(m["path"].endswith(".zst") for m in metas)
+    stats["archived_read"] = sum(is_archived(m["path"]) for m in metas)
     for m in metas:
         stats[m["kind"]] += 1
         if m["kind"] == "guardian" and guardian == "skip" or m["orphan"]:

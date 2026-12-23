@@ -526,7 +526,7 @@ _SLACK_ROOT = None
 
 def roots():
     """Where transcripts are read from: Claude Code's projects folder, plus (opt-in) Codex logs. Set CCUSAGE_CODEX_DIR to
-    a Codex sessions tree (~/.codex/sessions) and codex_adapter.py rewrites it as Claude Code-shaped transcripts under
+    a Codex sessions tree, or several joined with ':' (codex_adapter.log_dirs), and codex_adapter.py rewrites it as Claude Code-shaped transcripts under
     work/codex_projects, which is then read exactly like the projects folder. Likewise CCUSAGE_SLACK_DIR: a Claude Tag
     (Claude in Slack) thread export, rewritten by slack_adapter.py under work/slack_projects (conversation only: no tool
     calls; CCUSAGE_SLACK_ME is the person's Slack user id, needed for threads they did not start)."""
@@ -537,9 +537,9 @@ def roots():
     out = [os.path.join(base, "projects")]
     src = os.environ.get("CCUSAGE_CODEX_DIR")
     if src:
-        src = os.path.abspath(os.path.expanduser(src))
         if _CODEX_ROOT is None:
             import codex_adapter
+            src = os.pathsep.join(os.path.abspath(os.path.expanduser(d)) for d in codex_adapter.split_dirs(src))
             _CODEX_ROOT = os.path.join(WORK, "codex_projects")
             if LEGACY:   # the snapshot's rule: exec runs and guardian reviews left out
                 stats = codex_adapter.convert(src, _CODEX_ROOT, os.environ.get("CCUSAGE_CODEX_EXEC", "skip"))

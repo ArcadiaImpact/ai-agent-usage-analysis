@@ -272,10 +272,10 @@ def main_transcripts(base=None):
 def codex_transcripts(work):
     """[(path, "codex")] for this machine's Codex threads, converted under work/codex_projects as the analysis converts
     them (codex_exec runs and approval reviews left out), or [] without Codex logs."""
-    src = os.path.join(os.path.expanduser(os.environ.get("CODEX_HOME") or "~/.codex"), "sessions")
-    if not os.path.isdir(src):
-        return []
     import codex_adapter
+    src = codex_adapter.log_dirs()
+    if not src:
+        return []
     out = os.path.join(work, "codex_projects")
     import shutil
     shutil.rmtree(out, ignore_errors=True)
