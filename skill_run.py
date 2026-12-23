@@ -409,13 +409,12 @@ def estimate(args):
     mins = [max(MIN_FLOOR, round(r * mb * par * time_f)) for r in MIN_PER_MCHAR]
     meta = json.load(open(os.path.join(pl.W, "meta.json")))
     n_slack = len({s for s in sessions if share_bundle.source_of(s) == "claude_tag"}) if not tag else 0
-    codex = {s for s in sessions if share_bundle.source_of(s) == "codex"}
-    import codex_adapter
+    n_codex = sum(share_bundle.source_of(s) == "codex" for s in sessions)
     # the hint to run check-my-setup: turns in main sessions of the coding-agent logs that no person started (2026-12-04)
     main_eps = [e for e in eps if share_bundle.source_of(e["session"]) != "claude_tag"]
     not_typed = sum(e.get("initiator", "person") != "person" for e in main_eps)
     est = dict(source=args.source, test_days=args.days or None, pinned_until=args.until, window=[meta["since"], meta["until"]], sessions=len(sessions), turns=len(eps), text_mchars=round(mb, 2),
-               codex_sessions=len(codex), codex_archived=len(codex & codex_adapter.archived_sessions()),
+               codex_sessions=n_codex,
                slack_threads=n_slack, sender_rules=meta.get("sender_rules"),
                not_typed_share=round(not_typed / len(main_eps), 3) if len(main_eps) >= SETUP_HINT_MIN_TURNS else None,
                subagent_log_mb=round(sub_mb, 1), usd=round(usd, 2), usd_low=round(usd * 0.5, 2), usd_high=round(usd * 1.6, 2),
@@ -518,10 +517,9 @@ def estimate_message(est, last_day, slack_none=False, low_memory=False, tag=Fals
     money = lambda x: f"${x:.0f}" if x >= 1 else "less than $1"   # noqa: E731
     lines.append(f"Your logs: {n_of(est['sessions'], 'session')}, {size}, "
                  f"from {est['window'][0]} to {last_day}.")
-    if est.get("codex_sessions"):   # archived chats are named: Codex keeps them in a folder of their own (2026-12-23)
-        n, k = est["codex_sessions"], est.get("codex_archived")
-        lines.append(("1 of these is a Codex session" if n == 1 else f"{n} of these are Codex sessions")
-                     + (f", including {n_of(k, 'archived chat')}" if k and n > 1 else ", an archived chat" if k else "") + ".")
+    if est.get("codex_sessions"):   # archived chats are in the number but not named: the word would confuse people (2026-12-23)
+        n = est["codex_sessions"]
+        lines.append("1 of these is a Codex session." if n == 1 else f"{n} of these are Codex sessions.")
     if est.get("slack_threads"):
         n = est["slack_threads"]
         lines.append("1 of these is a Slack thread with Claude. It is analysed like your logs and marked as a Slack thread in the share files."

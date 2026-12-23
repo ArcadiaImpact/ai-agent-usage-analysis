@@ -414,11 +414,6 @@ def is_archived(path):
     return "archived_sessions" in path.split(os.sep)
 
 
-def archived_sessions():
-    """The session ids (session_id) of the archived chats among the threads scanned in this process."""
-    return {session_id(t) for t, p in PATH_OF.items() if is_archived(p)}
-
-
 def split_dirs(codex_dir):
     """The folders of a <codex_dir> value: one folder, or several joined with os.pathsep."""
     return [codex_dir] if os.path.isdir(codex_dir) else [d for d in codex_dir.split(os.pathsep) if d]
